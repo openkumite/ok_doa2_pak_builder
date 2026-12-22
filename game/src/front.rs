@@ -7,7 +7,7 @@ use crate::gpu::{Camera, LineVertex, Renderer, SkinVertex, SkinnedModel, StageLi
 use crate::rules::stage::Wall;
 use crate::rules::vmath::Mat;
 use glam::{Mat4, Vec3};
-use kumite_assets::{Character, Stage};
+use ok_pak_assets::{Character, Stage};
 use std::path::Path;
 
 /// A costume as drawn: one skinned model a picture (its primitives' vertices only), whether it is blended, and its
@@ -207,7 +207,7 @@ pub fn stage(r: &Renderer, st: &Stage, walls: &[Wall], number: u8) -> Scenery {
         // (a lit batch: the shader lights it by the VU1's program (normal.w 128 more), its colour scale in the colour, the
         // highlight's colour x its scale and the lights' scale in the cell, 128 = 1)
         // (its program, character.md 12: 4, L328, no highlight and the lights' scale 1; 6, L3C8, the colour scale unlit)
-        let lit = |v: &kumite_assets::Vertex, y: f32| match m.doa2_light {
+        let lit = |v: &ok_pak_assets::Vertex, y: f32| match m.doa2_light {
             Some([_, _, r, g, b, _, _, _, _, 6.0]) => {
                 StaticVertex { pos: [v.pos[0], v.pos[1] + y, v.pos[2]], uv: v.uv, color: [r / 128.0, g / 128.0, b / 128.0, v.color[3]], cell: v.cell, normal: v.normal }
             }

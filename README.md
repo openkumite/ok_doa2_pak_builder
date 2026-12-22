@@ -8,6 +8,7 @@ cargo run --release -- doa2 doa2.pak --doa2 "/path/to/Dead or Alive 2 Hardcore.c
 
 Open the pak with `openkumite doa2.pak`, or add it in the launcher. It holds data from your disc: keep it for your own use.
 
+- `docs/`: [how to play](docs/playing.md) and how the logic is built
 - `game/`: the game's logic (rules, menus, modes, picture)
 - `logic/`: the logic built as WASM, which goes into the pak; `sh build_logic.sh` builds it again
 - `src/`: the pak builder. [ok_doa2_converter](https://github.com/openkumite/ok_doa2_converter) reads the disc

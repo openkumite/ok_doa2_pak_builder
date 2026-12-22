@@ -2,7 +2,7 @@
 //! (chunk 16), but omits 22..74, so light its dots with the engine font.
 
 use crate::gpu::{Renderer, StaticMesh, StaticVertex, Texture};
-use kumite_assets::console::output::tiny_font;
+use ok_pak_assets::console::output::tiny_font;
 
 const HEADER: usize = 23;
 const NAME: usize = 16;
