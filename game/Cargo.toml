@@ -20,7 +20,7 @@ native = ["dep:kumite_render"]
 [dependencies]
 anyhow.workspace = true
 glam = { version = "=0.34.3", features = ["bytemuck", "libm", "scalar-math", "serde"] }
-kumite_assets = { path = "../../openkumite/crates/kumite_assets" }
+ok_pak_assets = { path = "../../ok_pak_common/assets" }
 kumite_fs = { path = "../../openkumite/crates/kumite_fs" }
 kumite_render = { path = "../../openkumite/crates/kumite_render", optional = true }
 kumite_sdk = { path = "../../openkumite/crates/kumite_sdk", features = ["ui"] }

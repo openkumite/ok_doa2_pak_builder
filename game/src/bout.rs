@@ -13,9 +13,9 @@ use crate::rules::commands::Fight;
 use crate::rules::ground::Ground;
 use anyhow::{Context, Result};
 use glam::{Mat4, Vec3};
-use kumite_assets::sound::{Sound, Track};
-use kumite_assets::{Character, Stage};
 use kumite_sdk::{button, ui::Painter};
+use ok_pak_assets::sound::{Sound, Track};
+use ok_pak_assets::{Character, Stage};
 use serde_json::Value;
 use std::path::Path;
 

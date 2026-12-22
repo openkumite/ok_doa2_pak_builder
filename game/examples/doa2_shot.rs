@@ -7,8 +7,8 @@ use anyhow::{Context, Result};
 use doa2_pak::rules::{self as doa2, stage::Wall, vmath::Mat};
 use doa2_pak::{bout::ROSTER, front::*};
 use glam::{Mat4, Quat, Vec3};
-use kumite_assets::{Character, Stage};
 use kumite_render::{Camera, Renderer, SkinnedModel};
+use ok_pak_assets::{Character, Stage};
 use std::path::Path;
 
 fn main() -> Result<()> {

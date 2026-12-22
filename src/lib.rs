@@ -3,7 +3,7 @@
 
 use anyhow::{ensure, Result};
 use ok_doa2_converter::pack;
-use ok_pak_common::builder::{Game, Input, Job, Kind, Out, Pak, PakBuilder, Renamed, Sources};
+use ok_pak_common::builder::{Game, Input, InputKind, Job, Out, Pak, PakBuilder, Renamed, Sources};
 
 const LOGIC: &[u8] = include_bytes!("../logic/doa2.wasm");
 
@@ -18,7 +18,8 @@ pub const GAME: Game = Game {
         about: "PlayStation 2, USA (SLUS-20071) or Japan (SLPS-25026).",
         choose: "Choose its disc image: the .cue (its .bin file beside it), .iso, .chd, or a .zip of it.",
         required: true,
-        kind: Kind::Image,
+        kind: InputKind::Image,
+        types: &[],
         bytes: 750_000_000,
         optional: &[],
     }],
