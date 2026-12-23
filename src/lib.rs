@@ -11,6 +11,7 @@ pub const GAME: Game = Game {
     id: "doa2",
     name: "Dead or Alive 2 Hardcore",
     version: "1.0",
+    data: 0,
     stage: Some("ALPHA"),
     inputs: &[Input {
         id: "doa2",
@@ -30,6 +31,9 @@ pub struct Doa2;
 impl PakBuilder for Doa2 {
     fn games(&self) -> &'static [Game] {
         &[GAME]
+    }
+    fn logic(&self) -> &'static [u8] {
+        LOGIC
     }
     fn build(&self, game: &str, from: &Sources, job: &Job, out: &mut dyn Out) -> Result<()> {
         ensure!(game == GAME.id, "no game {game}");
