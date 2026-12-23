@@ -2,6 +2,8 @@
 
 Makes Dead or Alive 2 Hardcore's game pak for [OpenKumite](https://github.com/openkumite/openkumite) from your own disc.
 
+[Download `doa2.builder`](https://github.com/openkumite/ok_doa2_pak_builder/releases/latest) and add it in OpenKumite (GAME DATA, GAME PAKS, ADD A PAK OR BUILDER), then choose your disc. Or make the pak from source:
+
 ```sh
 cargo run --release -- doa2 doa2.pak --doa2 "/path/to/Dead or Alive 2 Hardcore.cue"
 ```
