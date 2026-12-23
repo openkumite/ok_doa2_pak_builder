@@ -1,3 +1,0 @@
-ok_doa2_converter 49a0222d7dc746271476db5540c9cccf0fbd2d6b
-ok_pak_common 1e3bcd2a7ac4c2f99533a3b254d2bf66b5a40862
-openkumite 4dafb2601371a9ecfd71cad5c447523b857f4a0e
