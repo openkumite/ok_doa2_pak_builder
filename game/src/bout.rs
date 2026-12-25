@@ -524,6 +524,23 @@ impl Bout {
             }
             14 => self.scenery.place(r, &doa2::stage::fourteen(self.drawn)),
             20 => self.scenery.place(r, &doa2::stage::twenty(&self.f.cam)),
+            21 | 41 => {
+                let sides = [0, 1].map(|p| {
+                    Some(&self.f.sides[p]).filter(|s| s.b53 != 0).map(|s| {
+                        let [x, y, z, _] = s.sk.joints[0];
+                        [s.pos, [x, y, z]]
+                    })
+                });
+                let draws = if self.f.e2e0 == 21 {
+                    doa2::stage::twenty_one(cam.e480)
+                } else {
+                    doa2::stage::forty_one(&doa2::stage::FortyOne { eye: cam.e480, to: cam.e490, yaw: cam.e46c, pitch: cam.e468, sides })
+                };
+                let tints: Vec<[f32; 4]> = draws.iter().map(|d| [1.0, 1.0, 1.0, d.2]).collect();
+                let draws: Vec<_> = draws.into_iter().map(|(c, m, _)| (c, m)).collect();
+                self.scenery.place_faded(r, &draws, &tints);
+            }
+            40 => self.scenery.place(r, &doa2::stage::forty(self.drawn.wrapping_sub(1))),
             24 => {
                 let draws = doa2::stage::twenty_four(&self.f.cam);
                 let tints: Vec<[f32; 4]> = draws.iter().map(|d| [1.0, 1.0, 1.0, d.2]).collect();
