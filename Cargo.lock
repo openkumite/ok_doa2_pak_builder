@@ -389,7 +389,7 @@ dependencies = [
 
 [[package]]
 name = "doa2_pak"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "glam",
@@ -1250,7 +1250,7 @@ dependencies = [
 
 [[package]]
 name = "ok_doa2_pak_builder"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "ok_doa2_converter",
