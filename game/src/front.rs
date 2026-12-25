@@ -200,9 +200,12 @@ pub fn set_fog(cam: &mut Camera, t: &doa2::light::Tables, f: &doa2::commands::Fi
 // shortcut: the lift is read from stage12's draws only; upgrade: check each stage's in an ee dump
 pub fn stage(r: &Renderer, st: &Stage, walls: &[Wall], number: u8) -> Scenery {
     let tex: Vec<_> = st.textures.iter().map(|t| r.texture_tiled(t.width, t.height, &t.rgba)).collect();
-    let mut out = Scenery { board: None, meshes: Vec::new(), walls: Vec::new(), parts: Vec::new(), order: Vec::new(), flips: Vec::new() };
+    let mut out = Scenery { board: None, meshes: Vec::new(), walls: Vec::new(), parts: Vec::new(), order: Vec::new(), flips: Vec::new(), dusk: Vec::new() };
     for m in st.sky.iter().chain(&st.meshes) {
         let Some(t) = tex.get(m.texture) else { continue };
+        if m.chunk.is_some_and(|c| doa2::stage::undrawn(number, c)) {
+            continue;
+        }
         let pictures = m.frames.and_then(|(n, _)| tex.get(m.texture..m.texture + n)).map(<[_]>::to_vec);
         // (a lit batch: the shader lights it by the VU1's program (normal.w 128 more), its colour scale in the colour, the
         // highlight's colour x its scale and the lights' scale in the cell, 128 = 1)
@@ -238,6 +241,14 @@ pub fn stage(r: &Renderer, st: &Stage, walls: &[Wall], number: u8) -> Scenery {
             out.flips.extend(pictures.map(|p| (true, out.parts.len() - 1, chunk, p)));
             continue;
         }
+        // (stage 21's dusk sky, 0x33F114, faded in over the day's, which it stands 0.2 % behind: drawn a little nearer
+        // instead of in the GS's order without depth)
+        if number == 21 && m.chunk == Some(110) {
+            let v: Vec<StaticVertex> = v.iter().map(|v| StaticVertex { pos: v.pos.map(|x| x * 0.97), ..*v }).collect();
+            out.meshes.push(r.sorted_mesh(&v, &m.indices, t.clone()).blended(3));
+            out.dusk.push((out.meshes.len() - 1, v, 1.0));
+            continue;
+        }
         let wall = m.chunk.and_then(|c| walls.iter().find(|w| w.chunk == c));
         // (a fading wall drawn through 0x2A9308: blended by its vertices' alpha)
         let blend = if wall.is_some_and(|w| w.fade) { 3 } else { blend };
@@ -248,6 +259,10 @@ pub fn stage(r: &Renderer, st: &Stage, walls: &[Wall], number: u8) -> Scenery {
         }
     }
     out
+}
+
+fn faded(v: &[StaticVertex], a: f32) -> Vec<StaticVertex> {
+    v.iter().map(|v| StaticVertex { color: [v.color[0], v.color[1], v.color[2], v.color[3] * a], ..*v }).collect()
 }
 
 /// A stage's meshes and its walls: each wall mesh's index, wall, vertices and the alpha they are drawn with; and the
@@ -261,6 +276,8 @@ pub struct Scenery {
     order: Vec<(usize, usize)>,
     /// the flip-books' (0x30A380) meshes (a part's: true; its index), chunks and pictures
     flips: Vec<(bool, usize, u32, Vec<std::sync::Arc<Texture>>)>,
+    /// stage 21's dusk sky: its meshes, vertices and the alpha they are drawn with
+    dusk: Vec<(usize, Vec<StaticVertex>, f32)>,
 }
 
 /// A chunk's mesh the draw code moves: its vertices in the chunk's frame, and a copy for each time it is drawn
@@ -370,17 +387,24 @@ impl Scenery {
         self.order = order.into_iter().map(|o| (o.1, o.2)).collect();
     }
 
-    /// The meshes the stage's draw code shows from the game's eye `eye` (0x64E480), fading walls faded.
-    pub fn shown(&mut self, r: &Renderer, eye: [f32; 3]) -> Vec<&StaticMesh> {
+    /// The meshes the stage's draw code shows from the game's eye `eye` (0x64E480), fading walls faded, stage 21's dusk
+    /// come as far as `dusk` (crate::rules::light::dusk).
+    pub fn shown(&mut self, r: &Renderer, eye: [f32; 3], dusk: f32) -> Vec<&StaticMesh> {
         let mut hidden = vec![false; self.meshes.len()];
+        for (k, v, drawn) in &mut self.dusk {
+            hidden[*k] = dusk == 0.0;
+            if dusk != 0.0 && dusk != *drawn {
+                r.move_mesh(&mut self.meshes[*k], &faded(v, dusk));
+                *drawn = dusk;
+            }
+        }
         for (k, w, v, drawn) in &mut self.walls {
             let Some(a) = w.alpha(eye) else {
                 hidden[*k] = true;
                 continue;
             };
             if a != *drawn {
-                let faded: Vec<StaticVertex> = v.iter().map(|v| StaticVertex { color: [v.color[0], v.color[1], v.color[2], v.color[3] * a], ..*v }).collect();
-                r.move_mesh(&mut self.meshes[*k], &faded);
+                r.move_mesh(&mut self.meshes[*k], &faded(v, a));
                 *drawn = a;
             }
         }

@@ -438,7 +438,7 @@ fn shot(root: &Path, args: &[String], out: &Path) -> Result<()> {
             own_lights(&r, b, &stage, &own);
         }
     }
-    let statics = scenery.shown(&r, eye.to_array());
+    let statics = scenery.shown(&r, eye.to_array(), 0.0);
     // both fighters' opaque parts before any blended one (the hair before the face would hide it)
     let mut models: Vec<&(bool, SkinnedModel, Vec<u32>)> = bodies.iter().flatten().collect();
     models.sort_by_key(|m| m.0);

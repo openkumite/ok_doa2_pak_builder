@@ -2127,6 +2127,22 @@ pub fn blend(stage: u8, chunk: u32) -> Option<u8> {
     }
 }
 
+/// The chunks of a stage without its own draw code here that the original does not draw in a fight: the other versions
+/// of what stands there (the ice and walls broken or whole, stage 21's fence as it falls 58..=69), which its draw code's
+/// lists leave out. By the chunks it drew in whole CPU matches of three rounds, on every floor.
+/// shortcut: what shows them (a fence breaking) is not ported; upgrade: port the stage's draw code.
+pub fn undrawn(stage: u8, chunk: u32) -> bool {
+    match stage {
+        0 => matches!(chunk, 124..=131 | 192..=195 | 215),
+        21 => matches!(chunk, 58..=69),
+        31 => matches!(chunk, 22 | 99 | 106 | 114),
+        34 => matches!(chunk, 10 | 22 | 30 | 39 | 59 | 88 | 139 | 146 | 149 | 151 | 185 | 187 | 189 | 191 | 193 | 195 | 224),
+        39 => matches!(chunk, 107..=119),
+        41 => matches!(chunk, 131 | 133 | 135 | 143 | 145 | 147),
+        _ => false,
+    }
+}
+
 /// Stage 44 (the rig at night) runs stage 38's draw code (task 0x36D6F0: 0x36DDA0, 0x36E3A8, 0x36DE78, 0x36DEE8,
 /// 0x36DFB0, 0x36D9B8 and 0x36E5D8 are 0x360E40 .. 0x361658 over its own chunk table [gp+0xBB4] and lists
 /// 0x5FBC10..0x5FBF68; the rings 0x5E1F58 and splashes 0x5E2398 by 0x30D93C / 0x30E4A4) on the same state and

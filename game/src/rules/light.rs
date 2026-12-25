@@ -57,11 +57,15 @@ impl Tables {
 
     /// The fog of `f`'s stage as the VU program makes the GS's F (0x2A5268, 0x2A5328): A + B / depth, clamped between
     /// 255 less the F at the second depth and 255 less the F at the first; with its colour (0..1). None without a fog
-    /// (depths alike). The table's (0x30A4D0 at the stage's start) but stage 9's (0x327F20 each frame).
+    /// (depths alike). The table's (0x30A4D0 at the stage's start) but stage 9's (0x327F20 each frame) and stage 21's.
     /// shortcut: 0x315B2C, which moves another stage's each frame, is not ported; upgrade: port it.
     pub fn fog(&self, f: &doa2::commands::Fight) -> Option<([f32; 3], [f32; 3], f32)> {
         let v = *self.fog.get(usize::from(f.e2e0))?;
-        let [z1, z0, f0, f1, r, g, b] = if f.e2e0 == 9 { nine_fog(v, f) } else { v };
+        let [z1, z0, f0, f1, r, g, b] = match f.e2e0 {
+            9 => nine_fog(v, f),
+            21 => dusk_fog(v, dusk(f)),
+            _ => v,
+        };
         if z1 == z0 {
             return None;
         }
@@ -69,6 +73,25 @@ impl Tables {
         let k = z1 * z0 * (f0 - f1) / (z1 - z0);
         Some(([r / 255.0, g / 255.0, b / 255.0], [a, k, 255.0 - f0], 255.0 - f1))
     }
+}
+
+/// How far stage 21's dusk has come (0..1; [689A3C], 0x33F040): from the 180th of its frames on, in 480, by the frame
+/// before it is counted on (a replay's is not).
+pub fn dusk(f: &Fight) -> f32 {
+    let t = f.dusk - i32::from(f.e4e1 != 3);
+    if f.e2e0 == 21 {
+        ((t - 0xB4) as f32 / 480.0).clamp(0.0, 1.0)
+    } else {
+        0.0
+    }
+}
+
+/// 0x33F114: stage 21's fog, its colour toward the dusk's by `k`.
+fn dusk_fog(mut v: [f32; 7], k: f32) -> [f32; 7] {
+    for (c, to) in v[4..].iter_mut().zip([153.0, 140.0, 160.0]) {
+        *c += (to - *c) * k;
+    }
+    v
 }
 
 /// 0x327F20: stage 9's fog by its clock [6530E8]: the table's `a` till 0x3BF, toward 0x5E7118's (black, nearer) by
@@ -251,6 +274,11 @@ pub fn records(t: &Tables, f: &Fight) -> [Record; 3] {
     // (stage 9's task 0x325578: its light 0 by the clock, 0x32A4F8; not in a demo [64EF60])
     if f.e2e0 == 9 && f.ef60 == 0 {
         dawn(&mut rec[0], f.x30e8);
+    }
+    // (stage 21's task 0x33F1A8: light 2's colour toward [64C6C0]'s)
+    let k = dusk(f);
+    for (c, to) in rec[2].colour.iter_mut().zip([0.13, 0.09, 0.18]) {
+        *c += (to - *c) * k;
     }
     // (stage 38's / 44's task 0x360790, also while [64E452] holds it)
     if matches!(f.e2e0, 38 | 44) {

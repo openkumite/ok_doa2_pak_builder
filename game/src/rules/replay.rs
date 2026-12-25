@@ -29,7 +29,7 @@ impl std::fmt::Debug for Ring {
 /// players' +0x61, +0xF [64E343], +6..+0xE the camera's (crate::rules::camera); per player its part; +0x30 stage 9's
 /// clock [6530E8] (0x328504), +0x32 its lamps' flash [6530F2], +0x49 / +0x4A the lamp it hit and the side that did (+ 1;
 /// 0 none); +0x38 / +0x39 stage 37's blast and the place it faces (0x35F250); on stage 19 +0x30 its breaking's frames
-/// left, +0x32.. its fences' record bytes, +0x4A [64E32D] and the falls, +0x4B the side breaking + 1 (0x335378).
+/// left (on stage 21 +0x34 its dusk's frames, kept in `stage`), +0x32.. its fences' record bytes, +0x4A [64E32D] and the falls, +0x4B the side breaking + 1 (0x335378).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Rec {
     pub head: [u8; 16],
