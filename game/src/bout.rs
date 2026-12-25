@@ -571,7 +571,7 @@ impl Bout {
             scenery.place(r, &doa2::stage::thirteen(cam.e480));
         }
         scenery.flip(|c| doa2::stage::flips(stage, n, c));
-        let statics = scenery.shown(r, cam.e480);
+        let statics = scenery.shown(r, cam.e480, doa2::light::dusk(&self.f));
         // 0x23ECB0: the drawn sides' shadows (shortcut: [64F2C0 + p] / [64F2C8 + 4p], a side faded under 0.1, not ported)
         let g = &self.grounds[doa2::ground_index(&self.f, &self.grounds)];
         let chunks = self.shade.map_or_else(Vec::new, |(way, d)| {

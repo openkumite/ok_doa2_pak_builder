@@ -755,6 +755,8 @@ pub struct Fight {
     pub turbines: [u16; 14],
     /// Stage 5's pause on a danger-zone hit [653078].
     pub spray_pause: u16,
+    /// Stage 21's dusk [689A38]: its frames, counted from the second round on (crate::rules::camera::dusk).
+    pub dusk: i32,
 }
 
 /// An effect slot (0x487EC0 + 0x30 slot): +0 1 / 2 on (2: just started), +0x28 its frames (kind 3), +0x2C the kind,

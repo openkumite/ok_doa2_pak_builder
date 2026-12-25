@@ -506,6 +506,7 @@ pub fn stage_task(f: &mut Fight, g: &Ground) {
             }
         }
         9 => nine(f),
+        21 => dusk(f),
         // 0x3151D0 (the draws while [65301A] < 0x1E): 0x317CA0's eight floats (unless paused), then while it is < 0x14
         // 0x317758's two floats (with [64E4DF]) 8 times, 4 more when the target is above 3.0. shortcut: [65301A] (0x46
         // on 0x3160D8's event for a 0x675BE0 record, 0x31612C) taken as 0; port it when a trace reaches that event
@@ -2119,6 +2120,33 @@ fn wading(f: &mut Fight, g: &Ground, level: f32) {
 
 /// The bolts' yaws (0x5F7A60 + 0x20 i + 0x18, 0x371B38 of 0x5F7970's places at the stage's load 0x3604F0).
 const BOLT_YAW: [u32; 6] = [0x3AA0, 0x57E7, 0x7407, 0x605D, 0x4A3F, 0x2707];
+
+/// 0x33F040 (stage 21's task): the dusk's frames, into the replay's record and back from it in the replay; counted
+/// from the second round on ([64E4CE]), but paused, 0 out of a fight.
+fn dusk(f: &mut Fight) {
+    if f.e4df != 0 && f.e4e1 < 3 {
+        let t = f.dusk as u16;
+        if f.e4df != 2
+            && let Some(r) = f.replay.newest_mut(f.e4e1, f.e2e2)
+        {
+            r.stage = t;
+        }
+    } else if f.e4e1 == 3
+        && let Some(r) = f.replay.played()
+    {
+        f.dusk = r.stage.into();
+    }
+    // (past 480 frames of fading it stays at its end)
+    f.dusk = f.dusk.min(0x294);
+    if f.e452 != 0 {
+        return;
+    }
+    if f.e4df != 1 {
+        f.dusk = 0;
+    } else if f.e4e1 != 3 && f.e4ce != 0 && f.ef60 == 0 {
+        f.dusk += 1;
+    }
+}
 
 /// 0x325578 (stage 9's task).
 fn nine(f: &mut Fight) {
@@ -4726,5 +4754,46 @@ fn win_mode(f: &mut Fight, c: &Common) {
     k.cur.dist = lerp(0x10, 0x24);
     if k.x7cc != 0 {
         (k.want.dist, k.want.pitch, k.want.roll, k.want.yaw, k.want.fov) = (k.cur.dist, k.cur.pitch, k.cur.roll, k.cur.yaw, k.cur.fov);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::rules::light::{records, Record, Tables};
+
+    /// Stage 21's dusk against the game's own (`ee`, a match of two CPUs on stage 21 from step 1500): none in the first
+    /// round; in the second its frames, the fog's green and blue and light 2's red and blue.
+    #[test]
+    fn stage_21_turns_to_dusk_from_the_second_round_as_the_games() {
+        let third = Record { kind: 1, colour: [0.06, 0.09, 0.24], ..Default::default() };
+        let t = Tables { stages: vec![[Record::default(), Record::default(), third]; 22], fog: vec![[2.0, 1.0, 0.0, 255.0, 153.0, 170.0, 220.0]; 22], ..Default::default() };
+        let mut f = Fight { e2e0: 21, e2e2: 4, e4df: 1, e4e1: 1, ..Default::default() };
+        f.replay.ring.0 = vec![Default::default(); 2];
+        (0..700).for_each(|_| dusk(&mut f));
+        assert_eq!(f.dusk, 0, "the first round's day");
+        f.e4ce = 1;
+        for (frames, green, blue, red2, blue2) in
+            [(180, 170.0, 220.0, 0.06, 0.24), (300, 162.5625, 205.125, 0.0774, 0.2251), (540, 147.5625, 175.125, 0.1124, 0.1951), (659, 140.125, 160.25, 0.1297, 0.1803)]
+        {
+            while f.dusk < frames {
+                dusk(&mut f);
+            }
+            let ([_, g, b], ..) = t.fog(&f).unwrap_or_default();
+            let c = records(&t, &f)[2].colour;
+            for (got, want) in [(g * 255.0, green), (b * 255.0, blue), (c[0], red2), (c[2], blue2)] {
+                assert!((got - want).abs() < 1e-3, "frame {frames}: {got} vs the game's {want}");
+            }
+        }
+        (0..900).for_each(|_| dusk(&mut f));
+        assert_eq!(crate::rules::light::dusk(&f), 1.0, "it stays dusk");
+        // the replay shows its record's frame, not counted on; a paused fight's stands
+        f.replay.ring.0[0].stage = 420;
+        (f.e4e1, f.replay.cur) = (3, 0);
+        dusk(&mut f);
+        assert_eq!((f.dusk, crate::rules::light::dusk(&f)), (420, 0.5));
+        (f.e4e1, f.e452) = (1, 1);
+        dusk(&mut f);
+        assert_eq!(f.dusk, 420);
     }
 }
