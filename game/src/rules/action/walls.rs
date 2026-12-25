@@ -49,41 +49,42 @@ const FALL_STAGES: [(u8, i8, usize, f32); 23] = [
     (42, 1, 32, 0.0),
 ];
 
-/// 0x5A7360..: the fall rows' way (+0xC), flag (+0xE: 0 takes the kind +0xF instead of the stage's).
-const FALL_ROWS: [(u16, u8, i8); 33] = [
-    (0x4000, 0, 0),
-    (0x4000, 0, 0),
-    (0, 1, 0),
-    (0, 1, 0),
-    (0, 1, 0),
-    (0, 1, 0),
-    (0, 1, 0),
-    (0, 0, 0),
-    (0, 0, 1),
-    (0, 1, 0),
-    (0x8000, 1, 0),
-    (0x4000, 1, 0),
-    (0xC000, 1, 0),
-    (0, 1, 0),
-    (0x4AE3, 1, 0),
-    (0xF156, 0, 0),
-    (0xF156, 0, 1),
-    (0xE000, 0, 0),
-    (0x2000, 0, 0),
-    (0, 0, 0),
-    (0, 0, 0),
-    (0, 0, 0),
-    (0, 0, 0),
-    (0, 1, 0),
-    (0, 1, 0),
-    (0x4000, 1, 0),
-    (0x4000, 1, 0),
-    (0xC000, 1, 0),
-    (0xC000, 1, 0),
-    (0, 1, 0),
-    (0, 1, 0),
-    (0x8000, 1, 0),
-    (0, 1, 0),
+/// 0x5A7360..: the fall rows: where the stage below has its origin, the way it is turned (+0xC), whether it is a stage
+/// of its own (+0xE; 0 takes the kind +0xF instead of the stage's).
+const FALL_ROWS: [([f32; 3], u16, u8, i8); 33] = [
+    ([0.0, -10.0, 21.0], 0x4000, 0, 0),
+    ([0.0, -10.0, -21.0], 0x4000, 0, 0),
+    ([0.0, -32.0, 26.0], 0, 1, 0),
+    ([0.0, -16.0, 26.0], 0, 1, 0),
+    ([0.0, -11.0, 5.0], 0, 1, 0),
+    ([11.25, -11.0, 5.0], 0, 1, 0),
+    ([-11.25, -11.0, 5.0], 0, 1, 0),
+    ([0.0, -11.0, 15.0], 0, 0, 0),
+    ([0.0, -11.0, 15.0], 0, 0, 1),
+    ([0.0, -15.6, -25.0], 0, 1, 0),
+    ([0.0, -15.6, 25.0], 0x8000, 1, 0),
+    ([-25.0, -15.6, 0.0], 0x4000, 1, 0),
+    ([25.0, -15.6, 0.0], 0xC000, 1, 0),
+    ([-26.454, -15.7, -12.914], 0, 1, 0),
+    ([15.4643, -15.7, 33.057], 0x4AE3, 1, 0),
+    ([-22.9175, -15.7, -6.0476], 0xF156, 0, 0),
+    ([-22.9175, -15.7, -6.0476], 0xF156, 0, 1),
+    ([10.2513, -8.96, -24.748], 0xE000, 0, 0),
+    ([10.2513, -11.52, 24.748], 0x2000, 0, 0),
+    ([0.0, 0.0, 0.0], 0, 0, 0),
+    ([0.0, 0.0, 0.0], 0, 0, 0),
+    ([0.0, 0.0, 0.0], 0, 0, 0),
+    ([0.0, 0.0, 0.0], 0, 0, 0),
+    ([-5.0, -14.0, -9.0], 0, 1, 0),
+    ([-18.0, -18.5, -9.0], 0, 1, 0),
+    ([13.1, -27.3, 10.0], 0x4000, 1, 0),
+    ([-37.8, -39.5, 20.0], 0x4000, 1, 0),
+    ([-5.0, -14.0, -9.0], 0xC000, 1, 0),
+    ([-5.0, -18.5, -9.0], 0xC000, 1, 0),
+    ([-2.9, -27.3, 1.5], 0, 1, 0),
+    ([-23.8, -39.5, 7.5], 0, 1, 0),
+    ([9.6, -13.0, 6.0], 0x8000, 1, 0),
+    ([0.0, -7.9, 40.4], 0, 1, 0),
 ];
 
 /// 0x2BC0B0 (0x28D820's for the tumbles 0x200..0x203): whether the stage's fall drags the tumble's start out: no fall
@@ -93,7 +94,7 @@ pub(in crate::rules) fn slow_fall(f: &crate::rules::commands::Fight) -> bool {
     if kind == 2 {
         return true;
     }
-    let way = FALL_ROWS.get(first + usize::from(f.e313)).map_or(0, |r| r.0);
+    let way = FALL_ROWS.get(first + usize::from(f.e313)).map_or(0, |r| r.1);
     way == 0 || drop != 0.0
 }
 
@@ -141,8 +142,8 @@ impl Ac<'_> {
             let (mut flags, mut acc, mut through) = (0u8, [0.0f32; 2], false);
             // the stage's own wall (0x2BAA00): [64FBC8] 1, the first point's flag, its push; kind 0x12 lets it through
             // the points; its way and depth the deepest's so far
-            let column = if self.f.e2e0 == 41 { column41(self.s(p).pos) } else { None };
-            let wall = self.stage_wall(p);
+            let post = post_near(posts(self.f.e2e0, self.f.e32d), self.s(p).pos);
+            let wall = self.stage_wall(p, g);
             if let Some((_, a, d)) = wall {
                 (dist[p], ang[p]) = (d, a);
             }
@@ -162,7 +163,7 @@ impl Ac<'_> {
                 let at = self.s(p).sk.bones[POINT_BONES[k]].point(POINT_AT[k]);
                 let mut w = self.wall_at(p, g, at);
                 if w.kind < 8
-                    && let Some((i, obstacle)) = column.and_then(|i| column_hit(i, self.s(p).pos, at).map(|wall| (i, wall)))
+                    && let Some((i, obstacle)) = post.and_then(|i| self.post_met(p, i, at).map(|wall| (i, wall)))
                 {
                     self.me(p).fc88 = i as i32;
                     w = obstacle;
@@ -232,38 +233,51 @@ impl Ac<'_> {
     }
 
     /// 0x2BAA00: `p`'s stage wall (kind, way, depth): held ([64FBA0] 2 / 4, [64FC10] 1, 0x2A00B8) and moving not away
-    /// from the place kept (0x5AE750), the wall it was thrown at ([64FC28], [64FC18]) at depth 0; else (unless over a
-    /// danger zone's edge before the fall, [64FBB0] 1) stage 0x13's lower floor (with [64E32D] 1) for those in the
-    /// tests 0xF / 0x10 (0x2BDED8): kind 9 past z -6, x 0.5 or x -8 (0x5A7CB0: the ways per side passed), both sides
-    /// [64FCB0] 1 with [64FAA0] 1. shortcut: the held ones' fences ([64FBE0] with [64F108]), the danger zones' edges
-    /// (the first switch, 0x2C5FA0), the other stages and stage 0x13's upper floor (its raised floor's cells) are not
-    /// ported: no wall.
-    fn stage_wall(&mut self, p: usize) -> Option<(u32, u32, f32)> {
+    /// from the place kept (0x5AE750), the wall it was thrown at ([64FC28], [64FC18]) at depth 0; thrown into a fence it
+    /// has reached ([64FBE0] and [64F108] 1) the same and held there; over an edge ([64FBB0] 1, unless 0x2C5FA0) the
+    /// guide beside the drop (kind 0x12, 0x5A79B8..: `edge_guide`), its speed into the guide turned to half away from it;
+    /// else the stage's own wall (`own_wall`: kind 9), both sides [64FCB0] 1 with [64FAA0] 1.
+    fn stage_wall(&mut self, p: usize, g: &Ground) -> Option<(u32, u32, f32)> {
         let s = self.s(p);
         if (s.fba0 == 2 || s.fba0 == 4) && s.fc10 == 1 && self.held_back(p) && !(s.vel[0] == 0.0 && s.vel[2] == 0.0) {
             let (dx, dz) = (s.x750[0] - s.pos[0], s.x750[2] - s.pos[2]);
             return (s.vel[0] * dx + s.vel[2] * dz <= 0.0).then_some((u32::from(s.fc28), s.fc18, 0.0));
         }
-        if self.f.e312 == 0 && s.fbb0 == 1 {
-            return None;
+        if s.fbe0 == 1 && s.sc.f108 == 1 {
+            let m = self.me(p);
+            (m.fc10, m.fc40, m.b64, m.fba0, m.fbd0) = (1, 0, 4, 4, 0);
+            return Some((u32::from(s.fc28), s.fc18, 0.0));
         }
-        let [x, _, z] = s.pos;
-        let both = || self.test(p, 0xF) || self.test(p, 0x10);
-        let (fx, fz, depth) = match self.f.e2e0 {
-            // 0x2BAF6C, 0x2BAFE4. The radius is measured from the arena centre.
-            10 if both() => radial_wall(x, z - 4.0, 17.0)?,
-            12 if self.test(p, 0xF) => radial_wall(x, z, 7.0)?,
-            // 0x2BB2E0 and 0x2BB698. At a corner both components contribute.
-            19 if self.f.e32d == 1 && both() => box_wall(x, z, [-8.0, 0.5], [f32::NEG_INFINITY, -6.0])?,
-            40 if self.f.e32d == 0 && self.test(p, 0xF) => box_wall(x, z, [-4.5, 4.5], [-7.0, 7.0])?,
-            _ => return None,
-        };
+        if self.f.e312 == 0 && s.fbb0 == 1 && !self.held_over(p) {
+            let (way, depth) = edge_guide(self.f.e2e0, self.f.e32d, s.fb90, g, s.pos)?;
+            if self.held_back(p) {
+                let (sn, cs) = (sin16((way as i32).wrapping_neg()), cos16((way as i32).wrapping_neg()));
+                let [x, _, z] = s.vel;
+                let (along, into) = (x * cs + z * sn, -x * sn + z * cs);
+                if 0.0 < into {
+                    let off = -into * 0.5;
+                    let (sn, cs) = (sin16(way as i32), cos16(way as i32));
+                    let m = self.me(p);
+                    (m.vel[0], m.vel[2]) = (along * cs + off * sn, -along * sn + off * cs);
+                }
+            }
+            return Some((0x12, way, depth));
+        }
+        let (all, both) = (self.test(p, 0xF), self.test(p, 0xF) || self.test(p, 0x10));
+        let (way, depth) = own_wall(self.f.e2e0, self.f.e32d, all, both, s.pos)?;
         if s.faa0 == 1 {
             for s in &mut self.f.sides {
                 s.sc.fcb0 = 1;
             }
         }
-        Some((9, atan2(fx, fz).into(), depth))
+        Some((9, way, depth))
+    }
+
+    /// 0x2C5FA0: `p` over an edge ([64FBB0] 1) in a hold (states 4 / 6), or thrown (0xA / 0xB) into a wall ([64FC10] 1) or
+    /// with the foe over it too.
+    fn held_over(&self, p: usize) -> bool {
+        let s = self.s(p);
+        s.fbb0 == 1 && (matches!(s.state, 4 | 6) || matches!(s.state, 0xA | 0xB) && (s.fc10 == 1 || self.s(p ^ 1).fbb0 == 1))
     }
 
     /// 0x2B7CF8: +0x63 2 (a script's 0x17) is cleared but on the stages 2, 9, 0xD, 0x14, 0x18, 0x21, 0x24, 0x25,
@@ -420,19 +434,38 @@ impl Ac<'_> {
             || self.test(p, 0x14)
     }
 
-    /// 0x2BCA68. For a held or thrown fighter the game checks all
-    /// points at the height of the torso against stage 12's curved walls.
-    fn wall_at(&self, p: usize, g: &Ground, mut at: [f32; 3]) -> Wall {
-        if self.f.e2e0 == 12 {
-            let s = self.s(p);
-            if s.b4b >= 2 && !matches!(s.state, 1 | 0xD) || matches!(s.state, 4 | 6 | 0xA | 0xB) {
-                at[1] = s.place[0][1];
-            }
-            if let Some(w) = curved_wall(at) {
-                return w;
-            }
+    /// `at`, for a fighter down, held or thrown at the height of its torso (0x2BCA9C, 0x2BCB74, 0x2BCF74).
+    fn torso_high(&self, p: usize, at: [f32; 3]) -> [f32; 3] {
+        let s = self.s(p);
+        if s.b4b >= 2 && !matches!(s.state, 1 | 0xD) || matches!(s.state, 4 | 6 | 0xA | 0xB) {
+            [at[0], s.place[0][1], at[2]]
+        } else {
+            at
         }
-        g.wall(at[0], at[2])
+    }
+
+    /// 0x2BCA68: the wall at a body point, the curved ones of stage 12 and stage 8's ledge first.
+    fn wall_at(&self, p: usize, g: &Ground, at: [f32; 3]) -> Wall {
+        let own = match self.f.e2e0 {
+            12 => curved_wall(self.torso_high(p, at)),
+            8 => ledge(self.torso_high(p, at)),
+            _ => None,
+        };
+        own.unwrap_or_else(|| g.wall(at[0], at[2]))
+    }
+
+    /// 0x2BCF00: the stage's object `i` at a body point; it pushes along the way from the root (0x307D58), so all points
+    /// push the same way. Stage 19's are 0.5 round for a fighter crouching (+0x4B 1, 0x2BCDF8).
+    fn post_met(&self, p: usize, i: usize, at: [f32; 3]) -> Option<Wall> {
+        let (stage, s) = (self.f.e2e0, self.s(p));
+        let post = posts(stage, self.f.e32d).get(i)?;
+        let own = match stage {
+            34 => tree_depth(post, self.torso_high(p, at)),
+            19 if s.b4b == 1 && !matches!(s.state, 4 | 6 | 0xA | 0xB) => post_depth(&(post.0, 0.5, post.2), at),
+            _ => None,
+        };
+        let dist = own.or_else(|| post_depth(post, at))?;
+        Some(Wall { kind: post_kind(stage, i), angle: atan2(post.0[0] - s.pos[0], post.0[2] - s.pos[2]).into(), dist, off: 0 })
     }
 
     /// 0x2B5A50 (the fight frame's after the hits): the edges (0x2B5D00) and walls (0x2B5F48); a side they let fall
@@ -461,11 +494,7 @@ impl Ac<'_> {
             k @ 0..=1 => {
                 let p = k as usize;
                 if matches!(self.f.e2e0, 0xC | 0x29) || self.f.fbba == 2 || self.s(p).place[0][1] <= self.floor(p, g) + self.drop() {
-                    if self.f.e2e0 == 12 && tiers.len() >= 8 {
-                        through_window(self.f, p);
-                    } else {
-                        self.fall_off();
-                    }
+                    fall_off(self.f, p);
                     (self.f.fbca, self.f.e312) = (2, 1);
                 }
             }
@@ -498,21 +527,6 @@ impl Ac<'_> {
         FALL_STAGES.iter().find(|r| r.0 == self.f.e2e0).map_or(0.0, |r| r.3)
     }
 
-    /// 0x2B6EE0: the fall to the lower floor, by the stage's kind (0x2B6A80: 0x5A7570's row); kind 2 (stages 5, 19, 40):
-    /// the ground's variant [64E313] flipped (0x2B6EB8), [64FBBA] 0, the ground loaded again (0x3053B8:
-    /// crate::rules::frame takes [64E313]'s), [64E32D] = [64E313] (0x2B6B80). shortcut: kinds 0 / 1 (the
-    /// other danger zones' falls), [64FBBC] and 0x3053B8's [650784] /
-    /// [650788] are not ported.
-    fn fall_off(&mut self) {
-        if self.f.e2e0 == 21 && self.f.e313 < 3 {
-            self.f.e313 += 1;
-            (self.f.fbba, self.f.e32d) = (0, self.f.e313);
-        } else if matches!(self.f.e2e0, 5 | 19 | 40) {
-            self.f.e313 ^= 1;
-            (self.f.fbba, self.f.e32d) = (0, self.f.e313);
-        }
-    }
-
     /// 0x29DFE0 (on the fall's frame): a side tumbling (+0x4C 1) its tumble's start (0x29F818, once: [64F468] 3) and
     /// where it comes down (0x29FA00).
     fn fell(&mut self, p: usize, g: &Ground) {
@@ -530,8 +544,9 @@ impl Ac<'_> {
     /// on stage 19 from the last fence hit (0x339A00, 0.2 lower; [64FBEA] = `p`) when the foe fell with [64FB90] on
     /// the lower floor: placed there, its floor [64F490] that, [64FCB0] 1; not while a fall is pending ([64FBCA] 0 /
     /// 1), in its 0x33, off its feet (+0x4C) or down there itself; in the win phase the loser instead [64FBB0] 2,
-    /// [64FBD8] 1. Else no next action, +0x5B 0. shortcut: stage 0x15 (0x3404F0, the fence 0x2D..) and stages 0x10 /
-    /// 0x1A / 0x23 (0x2BD210) are not ported.
+    /// [64FBD8] 1. Else no next action, +0x5B 0. Stages 0x10 / 0x1A / 0x23 jump from their own spots (0x2BD210), stage
+    /// 0x15's third area from beside its two rails. shortcut: stage 0x15's fourth area (0x3404F0: from the rail that
+    /// broke) is not ported, its rails do not break here.
     fn below(&mut self, p: usize) {
         let q = p ^ 1;
         let s = self.s(p);
@@ -550,6 +565,25 @@ impl Ac<'_> {
             let at = self.f.s19.at;
             self.f.x740 = [at[0], at[1] - f32::from_bits(0x3E4C_CCCD), at[2]];
             self.f.fbea = p as i8;
+        }
+        if self.f.e2e0 == 21 && self.f.e32d == 2 && self.f.fbea != -1 {
+            let near = |x: f32, z: f32| {
+                let (dx, dz) = (self.f.x740[0] - x, self.f.x740[2] - z);
+                (dx * dx + dz * dz).sqrt()
+            };
+            let rail = if near(8.0, 1.0) < 2.0 {
+                Some([7.5, 2.5])
+            } else if near(-26.0, -2.5) < 3.0 {
+                Some([-25.5, 0.0])
+            } else {
+                None
+            };
+            if let Some([x, z]) = rail {
+                (self.f.x740[0], self.f.x740[2]) = (x, z);
+            }
+        }
+        if matches!(self.f.e2e0, 0x10 | 0x1A | 0x23) {
+            (self.f.x740, self.f.fbea) = (jump_spot(&self.s(q), self.s(p).pos), p as i8);
         }
         if self.f.fbea != -1 {
             let at = self.f.x740;
@@ -1137,7 +1171,7 @@ impl Ac<'_> {
 
     /// 0x2BBDC0: whether a wall of `kind` breaks on this stage (the walls 0xC / 0xD / 0x18 but on stages 0xC, 0x29,
     /// 0x13 and 0x15's 0xD where some stages keep them; 0x10 / 0x11 on stages 0xA / 0xB; never 0x14 / 0x15; all others).
-    fn breaks(&self, kind: u8) -> bool {
+    pub(super) fn breaks(&self, kind: u8) -> bool {
         let st = self.f.e2e0;
         match kind {
             0xC | 0xD | 0x18 => {
@@ -1183,55 +1217,143 @@ impl Ac<'_> {
     }
 }
 
-/// Stage 41, 0x3680F8. Eight short posts between two rows of tall columns.
-const COLUMNS_41: [[f32; 2]; 18] = [
-    [-8.75, -7.5],
-    [-8.75, -2.5],
-    [-8.75, 2.5],
-    [-8.75, 7.5],
-    [8.75, -7.5],
-    [8.75, -2.5],
-    [8.75, 2.5],
-    [8.75, 7.5],
-    [-16., 7.],
-    [-16., 2.],
-    [-16., -3.],
-    [-16., -8.],
-    [-5., 15.],
-    [5., 15.],
-    [16., 2.],
-    [16., -3.],
-    [16., 7.],
-    [16., -8.],
-];
+/// A stage object (0x30A8F0): its place, its radius, its height over it.
+type Post = ([f32; 3], f32, f32);
 
-/// 0x306940 selects the first object within two metres of the root.
-fn column41([x, _, z]: [f32; 3]) -> Option<usize> {
-    COLUMNS_41.iter().position(|&[cx, cz]| (cx - x) * (cx - x) + (cz - z) * (cz - z) < 4.0)
+/// Stage 41, 0x3680F8: eight short posts between two rows of tall columns.
+/// shortcut: the posts a fighter was thrown into (0x3681B8 / 0x3681E8) stay standing; port with their blast
+const POSTS_41: [Post; 18] = {
+    const fn low(x: f32, z: f32) -> Post {
+        ([x, 0.0, z], 0.5, 2.7)
+    }
+    const fn tall(x: f32, z: f32) -> Post {
+        ([x, 0.0, z], 0.4, 10.0)
+    }
+    [
+        low(-8.75, -7.5),
+        low(-8.75, -2.5),
+        low(-8.75, 2.5),
+        low(-8.75, 7.5),
+        low(8.75, -7.5),
+        low(8.75, -2.5),
+        low(8.75, 2.5),
+        low(8.75, 7.5),
+        tall(-16.0, 7.0),
+        tall(-16.0, 2.0),
+        tall(-16.0, -3.0),
+        tall(-16.0, -8.0),
+        tall(-5.0, 15.0),
+        tall(5.0, 15.0),
+        tall(16.0, 2.0),
+        tall(16.0, -3.0),
+        tall(16.0, 7.0),
+        tall(16.0, -8.0),
+    ]
+};
+/// Stage 19, 0x3392E8: the places of its model's nodes 52, 47, 49, 50 (upper floor only).
+const POSTS_19: [Post; 4] =
+    [([-11.4, 1.1999997, -2.600003], 0.4, 5.0), ([3.799998, 1.1999997, -2.600003], 0.4, 5.0), ([11.4, 1.1999997, -10.20001], 0.4, 5.0), ([11.4, 1.6374997, -2.600005], 0.4, 5.0)];
+/// Stage 34, 0x354EA8 (0x36FE68): its model's trees.
+const POSTS_34: [Post; 4] =
+    [([-0.6500019, 1.2997051, -17.5], 0.25, 3.5), ([18.268995, 1.6903584, -14.693001], 0.25, 3.5), ([18.074997, 1.8113842, 3.6089988], 0.25, 3.5), ([17.214998, 1.8759276, 13.208996], 0.25, 3.5)];
+
+/// 0x30A890 / 0x30A8F0: the stage's objects. shortcut: stages 1, 13, 15 and 42 (not in VERSUS); port with their modes
+fn posts(stage: u8, area: u8) -> &'static [Post] {
+    match stage {
+        19 if area == 0 => &POSTS_19,
+        34 => &POSTS_34,
+        41 => &POSTS_41,
+        _ => &[],
+    }
 }
 
-/// 0x306A10 measures penetration at the body point. 0x307D58 takes
-/// the push direction from the root, so all points push the same way.
-fn column_hit(i: usize, root: [f32; 3], [x, y, z]: [f32; 3]) -> Option<Wall> {
-    let (radius, height, kind) = if i < 8 { (0.5, 2.7, 0x18) } else { (0.4, 10., 0xB) };
-    if y > height {
+/// The place of object `i`.
+pub(super) fn post_place(stage: u8, area: u8, i: usize) -> [f32; 3] {
+    posts(stage, area).get(i).map_or([0.0; 3], |p| p.0)
+}
+
+/// The wall kind object `i` counts as (0x2BD008, 0x306BC4, 0x307DE8).
+fn post_kind(stage: u8, i: usize) -> u32 {
+    if stage == 41 && i < 8 {
+        0x18
+    } else {
+        0xB
+    }
+}
+
+/// 0x306940: the first object within two metres of the root.
+fn post_near(posts: &[Post], [x, _, z]: [f32; 3]) -> Option<usize> {
+    posts.iter().position(|&([cx, _, cz], ..)| (cx - x) * (cx - x) + (cz - z) * (cz - z) < 4.0)
+}
+
+/// 0x306A10: how deep a body point is in an object.
+fn post_depth(&([cx, cy, cz], radius, height): &Post, [x, y, z]: [f32; 3]) -> Option<f32> {
+    if height < y - cy {
         return None;
     }
-    let [cx, cz] = COLUMNS_41[i];
     let (dx, dz) = (cx - x, cz - z);
     let (u, v) = (dx / radius, dz / radius);
-    let d = u * u + v * v;
-    if d >= 1.0 {
+    let d = v * v + u * u;
+    if 1.0 <= d {
         return None;
     }
     let r = d.sqrt();
-    let dist = if r == 0.0 {
-        radius
+    if r == 0.0 {
+        return Some(radius);
+    }
+    let (a, b) = (dx * (1.0 - r) / r, dz * (1.0 - r) / r);
+    Some((b * b + a * a).sqrt())
+}
+
+/// 0x2BCC68: the same for stage 34's trees, thick at the root (0x5A7B90).
+fn tree_depth(&([cx, cy, cz], _, height): &Post, [x, y, z]: [f32; 3]) -> Option<f32> {
+    let h = y - cy;
+    if height < h {
+        return None;
+    }
+    let (dx, dz) = (cx - x, cz - z);
+    let r = if 2.5 < h {
+        (0.3 - 0.2) / (3.5 - 2.5) * (h - 2.5) + 0.2
+    } else if 1.2 < h {
+        (0.2 - 0.6) / (2.5 - 1.2) * (h - 1.2) + 0.6
     } else {
-        let (a, b) = (dx * (1.0 - r) / r, dz * (1.0 - r) / r);
-        (a * a + b * b).sqrt()
+        0.6
     };
-    Some(Wall { kind, angle: atan2(cx - root[0], cz - root[2]).into(), dist, off: 0 })
+    let d = (dx * dx + dz * dz).sqrt();
+    (d < r).then_some(r - d)
+}
+
+/// 0x3066E8: the object nearest the way `way` from (`x`, `z`), its near side within `reach` and its middle within `half`
+/// of the way (and a little more near by: [64B900]); its index, the way to its middle and the distance to its side.
+pub(super) fn post_ray(stage: u8, area: u8, x: f32, z: f32, reach: f32, way: u32, half: i32) -> Option<(usize, Wall)> {
+    let mut best: Option<(f32, usize, Wall)> = None;
+    for (i, &([cx, _, cz], radius, _)) in posts(stage, area).iter().enumerate() {
+        let (dx, dz) = (cx - x, cz - z);
+        let angle = u32::from(atan2(dx, dz));
+        let (a, b) = (sin16(angle as i32) * radius * 0.5, cos16(angle as i32) * radius * 0.5);
+        let dist = (dz * dz + dx * dx).sqrt() - (b * b + a * a).sqrt();
+        let off = (((angle.wrapping_sub(way).wrapping_add(0x8000) & 0xFFFF) as i32 - 0x8000) as f32).abs();
+        if reach < dist || half as f32 + 4368.6 / dist < off || best.is_some_and(|b| b.0 <= off) {
+            continue;
+        }
+        best = Some((off, i, Wall { kind: post_kind(stage, i), angle, dist, off: 0 }));
+    }
+    best.map(|(_, i, w)| (i, w))
+}
+
+/// 0x2BC970: stage 8's ledge over its back wall leans in below (0x5A7E80).
+fn ledge([x, y, z]: [f32; 3]) -> Option<Wall> {
+    if !(-4.9..=-0.5).contains(&x) {
+        return None;
+    }
+    let edge = if y < 1.3 {
+        -7.7
+    } else if y < 1.7 {
+        (-7.9 - -7.7) / (1.7 - 1.3) * (y - 1.3) + -7.7
+    } else {
+        -7.9
+    };
+    (z < edge).then_some(Wall { kind: 0x14, angle: 0x8000, dist: edge - z, off: 0 })
 }
 
 // 0x2BC6D8. The four openings have different centres (0x5A7B20)
@@ -1265,34 +1387,92 @@ fn curved_wall([x, y, z]: [f32; 3]) -> Option<Wall> {
     (depth < rim).then_some(Wall { kind: 12, angle, dist: rim - depth, off: 0 })
 }
 
-/// 0x2B6CF4 picks a window by the falling side's dominant axis.
-/// 0x2B6F90 rotates both fighters, their velocities, the fall origin
-/// and the camera into the lower hall's coordinate system.
-fn through_window(f: &mut doa2::commands::Fight, p: usize) {
-    let [x, _, z] = f.sides[p].pos;
-    let (slot, ox, oz) = if x < -z {
-        if z < x {
-            (0, 0., -25.)
-        } else {
-            (2, -25., 0.)
+/// 0x2B6EE0: the fall of `p` to the lower floor, by the stage's kind (0x2B6A80: 0x5A7570's row): kind 2 (stages 5, 19,
+/// 40) only takes the ground of the variant [64E313] (`area`); 0 / 1 bring the fight into the lower floor's system
+/// (out of it), on another stage ([64E34E] the other of the two loaded) when the row says so. Then [64E32D]
+/// (0x2B6B80). shortcut: [64FBBC] and 0x3053B8's [650784] / [650788] are not ported.
+fn fall_off(f: &mut doa2::commands::Fight, p: usize) {
+    let at = f.sides[p].pos;
+    f.e313 = area(f.e2e0, f.e313, f.fbba, at[0], at[2]);
+    f.fbba = 0;
+    let row = FALL_STAGES.iter().find(|r| r.0 == f.e2e0).filter(|r| r.1 != 2);
+    if let Some((&(_, kind, ..), &(origin, way, other, own))) = row.and_then(|r| Some((r, FALL_ROWS.get(r.2 + usize::from(f.e313))?))) {
+        moved(f, origin, way, if other == 1 { kind } else { own });
+        if other == 1 {
+            lower_stage(f);
         }
-    } else if x < z {
-        (1, 0., 25.)
-    } else {
-        (3, 25., 0.)
-    };
-    let turn = u32::from(FALL_ROWS[9 + slot].0);
-    let (sn, cs) = (sin16(-(turn as i32)), cos16(-(turn as i32)));
+    }
+    // 0x2B6B80
+    f.e32d = if matches!(f.e2e0, 5 | 19 | 21 | 40) { f.e313 } else { 0 };
+}
+
+/// 0x2B6BE0 (by stage, table 0x634380): the part [64E313] of the lower floor a side at `x`, `z` falls to, from the one it
+/// is on (`was`), `held` [64FBBA].
+fn area(stage: u8, was: u8, held: u8, x: f32, z: f32) -> u8 {
+    match stage {
+        0 => u8::from(held == 2),
+        1 | 15 | 34 => u8::from(x >= -z),
+        5 | 19 | 40 => was ^ 1,
+        7 => u8::from(0.0 >= z),
+        10 if 5.625 < x => 1,
+        10 if x < -5.625 => 2,
+        11 if 4.0 < z => 3,
+        11 => match was {
+            3 => 4,
+            4 => 0,
+            _ => was,
+        },
+        12 => match (x < -z, z < x) {
+            (true, true) => 0,
+            (true, false) => 2,
+            (false, _) if x < z => 1,
+            _ => 3,
+        },
+        13 => was,
+        16 | 26 | 35 if x < -5.0 => 2,
+        16 | 26 | 35 => match was {
+            2 => 3,
+            3 => 0,
+            _ => was,
+        },
+        20 => u8::from(z >= 0.0),
+        21 => match was + 1 {
+            1 if z < x && z < -3.0 => 4,
+            1 if -z - 5.0 < x => 2,
+            2 if -20.0 < x && z < 0.0 => 5,
+            3 if 8.0 < x => 6,
+            n @ 1..=3 => n,
+            _ if x < -35.0 => 7,
+            _ => 0,
+        },
+        30 => was & 3,
+        _ => 0,
+    }
+}
+
+/// 0x2B6F90 (`kind` 0) / 0x2B7420 (1): both fighters, their speeds and floors, the place fallen from and the camera into
+/// the system at `origin` turned by `way`, or out of it.
+fn moved(f: &mut doa2::commands::Fight, origin: [f32; 3], way: u16, kind: i8) {
+    let into = kind == 0;
+    let turn = if into { u32::from(way).wrapping_neg() } else { u32::from(way) };
+    let (sn, cs) = (sin16(turn as u16 as i32), cos16(turn as u16 as i32));
     let rotate = |[x, y, z]: [f32; 3]| [x * cs + z * sn, y, -x * sn + z * cs];
-    let point = |[x, y, z]: [f32; 3]| rotate([x - ox, y + 15.6, z - oz]);
+    let point = |p: [f32; 3]| {
+        if into {
+            rotate(std::array::from_fn(|i| p[i] - origin[i]))
+        } else {
+            let q = rotate(p);
+            std::array::from_fn(|i| q[i] + origin[i])
+        }
+    };
     for s in &mut f.sides {
         s.pos = point(s.pos);
         s.place = s.place.map(point);
         s.kept = point(s.kept);
         s.vel = rotate(s.vel);
-        s.f490 += 15.6;
+        s.f490 += if into { -origin[1] } else { origin[1] };
         for a in [&mut s.b14, &mut s.b18, &mut s.b1c] {
-            *a = a.wrapping_sub(turn) & 0xffff;
+            *a = a.wrapping_add(turn) & 0xffff;
         }
     }
     f.x740 = point(f.x740);
@@ -1301,22 +1481,181 @@ fn through_window(f: &mut doa2::commands::Fight, p: usize) {
     let look = rotate(std::array::from_fn(|i| k.e490[i] - k.e480[i]));
     k.cur.target = std::array::from_fn(|i| k.cur.eye[i] + look[i]);
     k.cur.angles(1);
-    (f.e2e0, f.e34e, f.e313, f.e32d, f.fbba) = (13, 1, slot as u8, 0, 0);
-    for s in &mut f.sides {
-        s.face = 0;
-    }
+}
+
+/// 0x2749B8 and [64E34E] ^ 1: the fight goes on on the other of the two stages loaded.
+fn lower_stage(f: &mut doa2::commands::Fight) {
+    (f.e2e0, f.e34e) = (doa2::other_stage(f.e2e0), f.e34e ^ 1);
     doa2::camera::sway_set_up(f);
-    // 0x32FC30: two sets of 21 pieces of glass, two or four float
-    // offsets and two angles per piece. Their draws are still missing.
-    for group in [4, 2] {
-        for _ in 0..21 {
-            for _ in 0..group {
-                f.rng_f();
+    if f.e2e0 == 13 {
+        // 0x32FC30: two sets of 21 pieces of glass, two or four float
+        // offsets and two angles per piece. Their draws are still missing.
+        for group in [4, 2] {
+            for _ in 0..21 {
+                for _ in 0..group {
+                    f.rng_f();
+                }
+                f.rand();
+                f.rand();
             }
-            f.rand();
-            f.rand();
         }
     }
+}
+
+/// 0x2BA6A8: how far (`x`, `z`) is past the line from (x0, z0) to (x1, z1), between its ends, and the way there.
+fn past_line(&[x0, z0, x1, z1]: &[f32; 4], x: f32, z: f32) -> Option<(u32, f32)> {
+    let (dx, dz) = (x1 - x0, z1 - z0);
+    let way = u32::from(atan2(dx, dz));
+    let (sn, cs) = (sin16(way as i32), cos16(way as i32));
+    let (rx, rz) = (x - x0, z - z0);
+    let (along, past) = (cs * rz + sn * rx, -sn * rz + cs * rx);
+    (0.0 <= along && along <= (dx * dx + dz * dz).sqrt() && 0.0 < past).then_some((way.wrapping_add(0x4000), past))
+}
+
+/// 0x2BA820: the first of the lines passed.
+fn past_lines(lines: &[[f32; 4]], [x, _, z]: [f32; 3]) -> Option<(u32, f32)> {
+    lines.iter().find_map(|l| past_line(l, x, z))
+}
+
+/// 0x2BAA00's first switch: the guides a fighter over an edge slides along, by stage (0x5A79B8..0x5A7B08) and its area
+/// ([64E32D]); some not with [64FB90]. shortcut: stage 21's third area's guide goes with its rail ([6508FC] 0,
+/// 0x340720), which does not break here.
+fn edge_guide(stage: u8, area: u8, fb90: u8, g: &Ground, pos: [f32; 3]) -> Option<(u32, f32)> {
+    let free = |lines| if fb90 == 0 { past_lines(lines, pos) } else { None };
+    match stage {
+        0 => past_lines(&[[5.0, 26.0, -15.0, 22.5], [-15.0, 22.5, -20.0, 10.5]], pos),
+        10 => past_lines(&[[16.5, 3.5, 17.5, 6.0], [-17.5, 6.0, -16.5, 3.5]], pos),
+        1 | 15 | 34 => past_lines(&[[11.75, 19.5, 14.25, 22.0], [10.75, 25.0, 8.5, 21.5], [-16.5, -15.0, -12.0, -16.5]], pos).or_else(|| free(&[[-11.5, -10.75, -18.5, -8.75]])),
+        16 | 26 | 35 => free(&[[-12.0, 0.5, -16.0, 1.0], [-15.0, -4.0, -12.25, -4.0]]),
+        // the standing fences' (gp+0x5E4, 0x304E2C: 0.75 in from each)
+        19 if area == 0 => past_lines(&[[3.8, -3.0, 3.2, -2.5], [-11.0, -2.5, -11.5, -3.0]], pos).or_else(|| past_lines(&g.fence_lines(), pos)),
+        20 => past_lines(&[[11.0, 15.5, 15.0, 20.0], [5.0, 30.0, 0.5, 22.5], [0.5, -22.5, 5.0, -30.0], [15.0, -20.0, 11.0, -15.5]], pos),
+        21 => match area {
+            0 => free(&[[-19.0, -5.5, -6.0, -5.5], [7.0, -0.25, 30.0, -0.25]]),
+            1 => free(&[[-31.75, 2.0, -31.75, -4.0], [-31.75, -4.0, -26.0, -4.0], [-7.25, 1.5, -7.25, 5.5]]),
+            2 => past_lines(&[[7.75, 12.0, 7.75, 15.5]], pos),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// 0x2BAA00's second switch: the stage's own wall for a side in the test 0xF (`all`) or 0xF / 0x10 (`both`).
+fn own_wall(stage: u8, area: u8, all: bool, both: bool, pos: [f32; 3]) -> Option<(u32, f32)> {
+    let [x, _, z] = pos;
+    let toward = |(dx, dz, depth): (f32, f32, f32)| (u32::from(atan2(dx, dz)), depth);
+    // 0x2BA968: a post, its middle that way and `r` round
+    let post = |cx: f32, cz: f32, r: f32| {
+        let (dx, dz) = (cx - x, cz - z);
+        let d = (dx * dx + dz * dz).sqrt();
+        (d < r).then(|| toward((dx, dz, r - d)))
+    };
+    let past = |way: u32, depth: f32| (0.0 < depth).then_some((way, depth));
+    match stage {
+        1 | 15 | 34 if both => past_lines(&[[31.5, -18.0, 31.5, -12.5], [31.5, -12.5, 26.5, -5.5], [32.5, -13.5, 30.5, -11.5]], pos),
+        10 if both => radial_wall(x, z - 4.0, 17.0).map(toward),
+        12 if all => radial_wall(x, z, 7.0).map(toward),
+        13 if all => past(0, z - 14.5),
+        19 if both && area == 0 => {
+            // 0x2BB14C: the front rail, else the middle of the cell stood on (7.6 wide), 3 round it
+            if 2.0 < z {
+                return Some((0, z - 2.0));
+            }
+            let cell = |v: f32| (v / 7.6) as i32 - i32::from(v < 0.0);
+            let (i, j) = (cell(x + 3.8).clamp(-2, 2), cell(z + 3.8 - 1.2).clamp(-2, 0));
+            let i = match i {
+                -1 if j < 0 => -2,
+                0 if j < 0 => 1,
+                _ => i,
+            };
+            radial_wall(x - i as f32 * 7.6, z - (j as f32 * 7.6 + 1.2), 3.0).map(toward)
+        }
+        19 if both && area == 1 => box_wall(x, z, [-8.0, 0.5], [f32::NEG_INFINITY, -6.0]).map(toward),
+        20 if both => past_lines(&[[-3.0, 16.0, -6.5, 0.0], [-6.5, 0.0, -3.0, -16.0], [-3.0, -16.0, 1.5, -23.0]], pos),
+        21 if both => match area {
+            0 => past(0x8000, -4.5 - z),
+            1 => past(0x4000, x + 7.5),
+            2 => post(-6.5, 4.5, 2.0),
+            3 => past(0x4000, x - 7.0),
+            _ => None,
+        },
+        30 if both => post(17.0, 1.0, 2.0).or_else(|| post(-17.0, -1.0, 2.0)),
+        31 if all => post(-7.0, 11.0, 3.0),
+        33 if both => bank(x, z),
+        37 if both => past_lines(&[[3.5, 8.5, -3.5, 8.5], [-8.5, 3.5, -8.5, -3.5], [-3.5, -8.5, 3.5, -8.5], [8.5, -3.5, 8.5, 3.5]], pos),
+        40 if all && area == 0 => box_wall(x, z, [-4.5, 4.5], [-7.0, 7.0]).map(toward),
+        _ => None,
+    }
+}
+
+/// 0x2B47B8: stage 33's bank (0x5A7690): past the nearest of its lines (0x2B4920) by how much and the way.
+fn bank(x: f32, z: f32) -> Option<(u32, f32)> {
+    const LINE: [[f32; 2]; 27] = [
+        [15.5, -1.5],
+        [15.5, -0.5],
+        [15.0, 0.0],
+        [12.0, 0.0],
+        [11.0, 0.5],
+        [6.0, 0.5],
+        [4.0, 3.5],
+        [2.0, 4.0],
+        [1.0, 5.0],
+        [-1.0, 5.0],
+        [-1.5, 4.5],
+        [-1.5, 1.5],
+        [-3.5, 0.0],
+        [-5.5, 0.0],
+        [-5.75, -0.5],
+        [-5.5, -1.0],
+        [-4.5, -1.0],
+        [-4.0, -1.5],
+        [7.0, -4.5],
+        [8.0, -6.0],
+        [8.0, -11.5],
+        [8.5, -11.75],
+        [9.0, -11.5],
+        [9.0, -8.0],
+        [9.5, -7.5],
+        [11.0, -7.5],
+        [15.5, -1.5],
+    ];
+    let mut best: Option<(u32, f32)> = None;
+    for l in LINE.windows(2) {
+        let ([x0, z0], [x1, z1]) = (l[0], l[1]);
+        let (dx, dz) = (x1 - x0, z1 - z0);
+        let len = (dx * dx + dz * dz).sqrt();
+        let (ux, uz, rx, rz) = (dx / len, dz / len, x - x0, z - z0);
+        let (along, side) = (uz * rz + ux * rx, uz * rx - ux * rz);
+        let (vx, vz, mut d) = if along <= 0.0 {
+            (rx, rz, (rz * rz + rx * rx).sqrt())
+        } else if len <= along {
+            let (ex, ez) = (x - x1, z - z1);
+            (ex, ez, (ez * ez + ex * ex).sqrt())
+        } else {
+            (uz, -ux, side)
+        };
+        let mut way = u32::from(atan2(vx, vz));
+        if side < 0.0 && 0.0 < d {
+            (way, d) = (way.wrapping_add(0x8000), -d);
+        }
+        if best.is_none_or(|b| d.abs() < b.1.abs()) {
+            best = Some((way, d));
+        }
+    }
+    best.filter(|b| 0.0 < b.1)
+}
+
+/// 0x2BD210 (0x5A7EA0): where the winner at `pos` jumps down from after `foe` on stages 0x10 / 0x1A / 0x23.
+fn jump_spot(foe: &doa2::commands::Side, [x, _, z]: [f32; 3]) -> [f32; 3] {
+    const SPOTS: [[f32; 3]; 5] = [[12.5, 16.6, -0.4], [8.1, 17.9, -4.6], [4.7, 16.9, 6.3], [2.5, 16.8, 8.1], [-0.1, 16.8, 9.3]];
+    if foe.fb90 == 0 && foe.fb98 == 0 {
+        return SPOTS[0];
+    }
+    if z < -1.0 {
+        return SPOTS[1];
+    }
+    let far = |s: &[f32; 3]| (s[0] - x) * (s[0] - x) + (s[2] - z) * (s[2] - z);
+    SPOTS[2..].iter().copied().min_by(|a, b| far(a).total_cmp(&far(b))).unwrap_or(SPOTS[2])
 }
 
 fn radial_wall(x: f32, z: f32, radius: f32) -> Option<(f32, f32, f32)> {
@@ -1340,7 +1679,7 @@ fn each_window_leads_into_the_lower_hall() {
             s.place = [at; 2];
             s.vel = [at[0], -0.1, at[2]];
         }
-        through_window(&mut f, 0);
+        fall_off(&mut f, 0);
         assert_eq!((f.e2e0, f.e34e, f.e313), (13, 1, slot as u8));
         for s in f.sides {
             assert_eq!(s.place, [s.pos; 2]);
@@ -1354,14 +1693,34 @@ fn each_window_leads_into_the_lower_hall() {
 
 #[test]
 fn columns_check_the_limb_height_and_push_along_the_root_bearing() {
-    let [x, z] = COLUMNS_41[0];
-    let root = [x, 0.0, z - 1.0];
-    assert_eq!(column41(root), Some(0));
-    assert_eq!(column41([x, 0.0, z - 2.0]), None);
-    let hit = column_hit(0, root, [x + 0.25, 2.7, z]).unwrap();
-    assert_eq!((hit.kind, hit.dist, hit.angle), (0x18, 0.25, 0));
-    assert!(column_hit(0, root, [x, 2.701, z]).is_none());
-    assert!(column_hit(0, root, [x + 0.5, 0., z]).is_none());
+    let post = POSTS_41[0];
+    let [x, _, z] = post.0;
+    assert_eq!(post_near(&POSTS_41, [x, 0.0, z - 1.0]), Some(0));
+    assert_eq!(post_near(&POSTS_41, [x, 0.0, z - 2.0]), None);
+    assert_eq!(post_depth(&post, [x + 0.25, 2.7, z]), Some(0.25));
+    assert_eq!(post_depth(&post, [x, 2.701, z]), None);
+    assert_eq!(post_depth(&post, [x + 0.5, 0., z]), None);
+}
+
+#[test]
+fn trees_are_thick_at_the_root_and_a_blow_finds_the_post_ahead() {
+    let tree = POSTS_34[0];
+    let [x, y, z] = tree.0;
+    assert!(tree_depth(&tree, [x + 0.5, y + 1.0, z]).is_some());
+    assert!(tree_depth(&tree, [x + 0.5, y + 2.5, z]).is_none());
+    assert!(tree_depth(&tree, [x, y + 3.6, z]).is_none());
+    let (i, w) = post_ray(41, 0, -8.75, -5.5, 2.0, 0x8000, 0xAAA).unwrap();
+    assert_eq!((i, w.kind, w.angle, w.dist), (0, 0x18, 0x8000, 1.75));
+    assert!(post_ray(41, 0, -8.75, -5.5, 1.7, 0x8000, 0xAAA).is_none());
+    assert!(post_ray(41, 0, -8.75, -5.5, 2.0, 0x4000, 0xAAA).is_none());
+    assert!(posts(19, 1).is_empty() && posts(8, 0).is_empty());
+}
+
+#[test]
+fn stage_8s_ledge_leans_in_below() {
+    let depth = |y: f32| ledge([-2.8, y, -7.95]).map(|w| w.dist);
+    assert!(depth(1.0).unwrap() > depth(1.5).unwrap() && depth(1.5).unwrap() > depth(2.0).unwrap());
+    assert!(ledge([-5.0, 1.0, -7.95]).is_none() && ledge([-2.8, 2.0, -7.85]).is_none());
 }
 
 #[test]
@@ -1381,4 +1740,21 @@ fn special_walls_measure_only_the_penetration() {
     assert_eq!(radial_wall(3.0, 4.0, 4.0), Some((3.0, 4.0, 1.0)));
     assert_eq!(box_wall(4.5, -7.0, [-4.5, 4.5], [-7.0, 7.0]), None);
     assert_eq!(box_wall(7.5, -11.0, [-4.5, 4.5], [-7.0, 7.0]), Some((3.0, -4.0, 5.0)));
+}
+
+#[test]
+fn stages_keep_their_own_walls_and_guides() {
+    // stage 20's own wall runs left of its middle, its guides beside the two openings
+    let (way, depth) = own_wall(20, 0, true, true, [-7.0, 0.0, 0.5]).unwrap_or_default();
+    assert!((0.0..1.0).contains(&depth) && (0xC000 - 0x1000..=0xC000 + 0x1000).contains(&(way & 0xFFFF)), "{way:x} {depth}");
+    assert_eq!(own_wall(20, 0, true, true, [0.0; 3]), None);
+    assert_eq!(own_wall(20, 0, false, false, [-7.0, 0.0, 0.5]), None);
+    let g = Ground::default();
+    assert!(edge_guide(20, 0, 0, &g, [13.5, 0.0, 17.5]).is_some());
+    assert_eq!(edge_guide(20, 0, 0, &g, [13.5, 0.0, 0.0]), None);
+    // stage 33's bank: free inside its line, pushed back outside
+    assert_ne!(bank(3.0, 0.0).is_some(), bank(3.0, 6.0).is_some());
+    // stage 19's upper floor: the front rail, else the cell stood on
+    assert_eq!(own_wall(19, 0, true, true, [0.0, 0.0, 3.0]), Some((0, 1.0)));
+    assert_eq!(own_wall(19, 0, true, true, [0.5, 0.0, 1.0]), None);
 }

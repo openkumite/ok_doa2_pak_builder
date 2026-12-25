@@ -421,6 +421,8 @@ pub struct Side {
     /// the face record's (0x667C80 + 0x78p): +0xC the player's +0x53 at the voice task's end, +0xE the phase
     /// [64E4E1] then, +0x1A 0x2C76E8 (the win pose held) the frame before
     pub face_c: u8,
+    /// +0x14: the stage its face was set up on
+    pub face_14: u8,
     pub face_e: i16,
     pub face_1a: bool,
     /// the round task's (crate::rules::round): +0x24 health to gain, +0x28 / +0x2A the damage shown / gained, [64FD68 + p],

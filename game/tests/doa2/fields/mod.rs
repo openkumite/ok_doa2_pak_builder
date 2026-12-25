@@ -315,7 +315,9 @@ impl Ram {
             s.voice = (self.u8(0x667DEE + 12 * p) != 0).then(|| self.u16(0x667DEC + 12 * p));
             s.voice_age = self.u32(0x667DF0 + 12 * p);
             (s.face, s.idle) = (self.u32(0x667CA0 + 0x78 * p), self.u32(0x652D88 + 4 * p) as i32);
-            (s.face_c, s.face_e, s.face_1a) = (self.u8(0x667C8C + 0x78 * p), self.u16(0x667C8E + 0x78 * p) as i16, self.u16(0x667C9A + 0x78 * p) != 0);
+            // (the fixtures lack +0x14: set up on the stage they start on)
+            let set_on = self.0.get(&(0x667C94 + 0x78 * p)).copied().unwrap_or_else(|| self.u8(0x64E2E0 + u32::from(self.u8(0x64E34E))));
+            (s.face_c, s.face_14, s.face_e, s.face_1a) = (self.u8(0x667C8C + 0x78 * p), set_on, self.u16(0x667C8E + 0x78 * p) as i16, self.u16(0x667C9A + 0x78 * p) != 0);
             (s.f4d8, s.f4e0, s.f4e8, s.f4f0, s.f4f8) = (l(0x64F4D8), f32::from_bits(l(0x64F4E0)), l(0x64F4E8), l(0x64F4F0), w(0x64F4F8));
             (s.b24, s.b28, s.b2a, s.fd68, s.e4e8, s.e5b0) = (self.u16(b + 0x24), self.u16(b + 0x28), self.u16(b + 0x2A), w(0x64FD68), h(0x64E4E8), w(0x64E5B0));
             s.e5b3 = w(0x64E5B3);
@@ -694,7 +696,7 @@ pub fn all(r: &Ram, code: [u32; 2]) -> Fight {
         f.skip_replay = r.u8(0x64E342) != 0;
     }
     (f.e34e, f.e313, f.e343) = (r.u8(0x64E34E), r.u8(0x64E313), r.u8(0x64E343));
-    if f.e2e0 == 5 || f.e2e0 == 13 && f.e34e == 1 || f.e2e0 == 21 && f.cam.x784 == 2 {
+    if f.e2e0 == 5 || f.e2e0 == 13 && f.e34e == 1 || f.cam.x7cb == 6 && matches!(f.cam.x784, 2 | 4 | 5 | 0xB | 0xC | 0xE | 0x10) {
         f.fall_yaw = r.u32(0x4438E0 + 0x78C) as i32;
     }
     if f.e2e0 == 36 {

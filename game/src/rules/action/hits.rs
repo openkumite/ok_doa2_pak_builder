@@ -2,6 +2,7 @@
 //! throws that reach (0x2CF490 / 0x2CEFF0) and land (0x2CF568), then the hits the hit task 0x278790 found (+0x3E).
 //! Read op by op from the executable (doa2core RE.md "Session 13").
 
+use super::walls::post_ray;
 use super::Ac;
 use crate::rules as doa2;
 use crate::rules::commands::NONE;
@@ -713,8 +714,8 @@ impl Ac<'_> {
     /// record's reach (+0x10) along the thrower's +0x18 + 0x4000 + the record's turn (+0x14, negated with `q`'s +0x3A
     /// 1), half width 0x1555, mode 2, in a cone 0x1555 ([64FC40] 0), else 0x2AAA ([64FC40] 1 / 2 by its side): the wall
     /// kept as wall_hit keeps it, [64FC30] the way + the turn; on the stages 1, 8, 0xF, 0x10, 0x1A, 0x22 and 0x23 a
-    /// straight wall of kind 0xC / 0xD / 0x18 sets [64FC78]. Its distance (0: none). shortcut: the stage objects first
-    /// (0x3066E8: stages 1, 13, 15, 19, 34, 41, 42) are not ported, like wall_hit's.
+    /// straight wall of kind 0xC / 0xD / 0x18 sets [64FC78]. Its distance (0: none). The stage's objects come first
+    /// (0x3066E8, [64FC38] which).
     fn wall_behind(&mut self, q: usize, g: &Ground) -> f32 {
         const WALLS: [u32; 9] = [0xA, 0xB, 0xC, 0xD, 0x10, 0x11, 0x14, 0x15, 0x18];
         let s = self.me(q);
@@ -731,6 +732,12 @@ impl Ac<'_> {
         }
         let way = self.s(q ^ 1).b18.wrapping_add(0x4000).wrapping_add(turn);
         let (x, z) = (s.pos[0], s.pos[2]);
+        if let Some((i, w)) = post_ray(self.f.e2e0, self.f.e32d, x, z, reach, way, 0x1555) {
+            let m = self.me(q);
+            m.x750 = [x + sin16(w.angle as i32) * w.dist, 0.0, z + cos16(w.angle as i32) * w.dist];
+            (m.fc18, m.fc20, m.fc28, m.fc30, m.fc38, m.fc10, m.fc40) = (w.angle, w.dist, w.kind as u8, w.angle.wrapping_add(turn), i as i32, 1, 0);
+            return w.dist;
+        }
         let mut w = g.ray((reach, 0x1555, 0x1555), x, z, way, 2);
         if WALLS.contains(&w.kind) {
             self.me(q).fc40 = 0;
@@ -882,26 +889,23 @@ impl Ac<'_> {
         self.taken(v);
     }
 
-    /// 0x29E590 and 0x2CC490: test whether the pending launch would cross
-    /// a drop before choosing the animation. The yaw stays the attack's.
-    fn launch_over_edge(&mut self, v: usize, g: &Ground) {
+    /// 0x29E590: the launch set up for `v` (its record's byte 0xC, turned and scaled as 0x29E860 will) carries it over an
+    /// edge (a wall of kind 0xE the way it flies, 0.5 off it) before it lands.
+    fn flies_over(&self, v: usize, g: &Ground) -> bool {
         let s = self.s(v);
-        let h = s.hit;
-        let q = v ^ 1;
-        let bin = if h.action < 0x25D { v } else { q };
-        let key = self.record16(bin, h.action)[0xC];
+        let (h, q) = (s.hit, v ^ 1);
         let data = &self.c.hits;
-        let Some(&(pitch, speed, kind)) = data.falls.get(usize::from(key)) else { return };
-        let Some(&[gravity, _, drag, _]) = data.fall_kinds.get(usize::from(kind)) else { return };
+        let key = self.record16(if h.action < 0x25D { v } else { q }, h.action)[0xC];
+        let Some(&(pitch, speed, kind)) = data.falls.get(usize::from(key)) else { return false };
+        let Some(&[_, gravity, drag, _]) = data.fall_kinds.get(usize::from(kind)) else { return false };
         let at = self.bin(q).attacks.get(usize::from(self.s(q).fae0)).map_or(0, |a| a.r1e[3]);
         let (dp, sp) = data.turns.get(usize::from(at)).and_then(|t| t.get(usize::from(h.b45))).copied().unwrap_or_default();
         let a = pitch.wrapping_add(dp);
-        let behind = matches!(h.b45, 1 | 4 | 6 | 9 | 0xB);
-        let yaw = h.b14.wrapping_add(if behind { 0 } else { 0x8000 });
+        let yaw = h.b14.wrapping_add(if behind(h.b45) { 0 } else { 0x8000 });
         let [x, y, z] = s.place[0];
         let (k, dist) = g.first_hit(x, z, yaw.wrapping_add(0x4000), 0);
         if k != 0xE || (a.wrapping_add(0x4000) as u16) > 0x8000 {
-            return;
+            return false;
         }
         let speed = speed * sp * data.speeds.get(usize::from(s.chr)).copied().unwrap_or_default();
         let vy = sin16(a) * speed;
@@ -911,21 +915,68 @@ impl Ac<'_> {
             0.0
         } else if drag == 1.0 {
             frames
-        } else if drag > 0.0 {
-            (drag.powf(frames - 1.0) - 1.0 / drag) / drag.ln()
         } else {
-            0.0
+            (drag.powf(frames - 1.0) - 1.0 / drag) / drag.ln()
         };
-        if dist - 0.5 > cos16(a) * speed * time {
+        dist - 0.5 <= cos16(a) * speed * time
+    }
+
+    /// 0x2C4A30: the reaction set up for `v` is one an edge changes (0x5AC4E8, by its group) and a wall of kind 0xE is as
+    /// near as its row says: the row's turn (mirrored by +0x3A).
+    fn near_edge(&self, v: usize, row: Option<&[u8; 16]>, g: &Ground) -> (bool, u32) {
+        let Some(r) = row else { return (false, 0) };
+        let word = |i: usize| [r[i], r[i + 1], r[i + 2], r[i + 3]];
+        let (reach, turn) = (f32::from_le_bytes(word(4)), u32::from_le_bytes(word(8)));
+        let (h, [x, _, z]) = (self.s(v).hit, self.s(v).place[0]);
+        let turn = if h.b3a == 1 { turn.wrapping_neg() } else { turn };
+        let way = turn.wrapping_add(if behind(h.b45) { 0x4000 } else { 0xC000 }).wrapping_add(h.b14);
+        let (k, dist) = g.first_hit(x - sin16(way as i32) * 0.5, z - cos16(way as i32) * 0.5, way, 0);
+        (k == 0xE && dist - 0.5 <= reach, turn)
+    }
+
+    /// 0x2CC490 (in 0x2CB3B8): a reaction that carries `v` over an edge, or any of one already over it ([64FBB0] 1),
+    /// takes its wall reaction (0x5A7D30): a launch (+0x46) kind 4 when it rises steeply, else 3, its yaw kept ([64FCA8]
+    /// 1), but 0x1A9 and the group 0x2138 / 0x213A take 0x1AA / 0x1AB when the new one does not fly over; the others by
+    /// 0x5AC4E8, turned by its row.
+    fn over_edge(&mut self, v: usize, g: &Ground) {
+        let h = self.s(v).hit;
+        let falling = self.s(v).fbb0 == 1;
+        let bin = if h.action < 0x25D { v } else { v ^ 1 };
+        let record = self.record16(bin, h.action);
+        let group = u16::from_le_bytes([record[0], record[1]]);
+        let turn_to = |me: &mut Self, kind: usize| {
+            let a = me.sided(me.wall_reaction_for(kind, h.b45, h.b36), v);
+            me.set_up(a, v);
+        };
+        if h.b46 == 0 {
+            let row = self.c.hits.wall_reactions.iter().find(|r| u16::from_le_bytes([r[0], r[1]]) == group);
+            let (near, turn) = self.near_edge(v, row, g);
+            if near || falling {
+                turn_to(self, if row.is_some_and(|r| r[0xC] == 1) { 3 } else { 4 });
+                let m = self.me(v);
+                m.fca8 = 1;
+                m.hit.b14 = m.hit.b14.wrapping_add(turn);
+            }
             return;
         }
-        let kind = if (0x2001..0x6000).contains(&(pitch as u16)) { 4 } else { 3 };
-        let reaction = self.wall_reaction_for(kind, h.b45, h.b36);
-        let action = self.sided(reaction, v);
-        self.set_up(action, v);
-        let m = self.me(v);
-        m.hit.b14 = h.b14;
-        m.fca8 = 1;
+        if !self.flies_over(v, g) && !falling {
+            return;
+        }
+        let pitch = self.c.hits.falls.get(usize::from(record[0xC])).map_or(0, |f| f.0);
+        turn_to(self, if (0x2001..0x6000).contains(&(pitch as u16)) { 4 } else { 3 });
+        self.me(v).hit.b14 = h.b14;
+        let short = match (h.action, group) {
+            (0x1A9, _) => Some(0x1AA),
+            (_, 0x2138 | 0x213A) => Some(0x1AB),
+            _ => None,
+        };
+        match short {
+            Some(a) if !self.flies_over(v, g) => {
+                let a = self.sided(a, v);
+                self.set_up(a, v);
+            }
+            _ => self.me(v).fca8 = 1,
+        }
     }
 
     /// 0x2CB3B8: a hit's reaction applied to `v`: its damage (0x2C02D8 scaled by 0x2CDBD0), the reactions a combo, a
@@ -1034,8 +1085,8 @@ impl Ac<'_> {
             }
         }
         self.me(v).hit.b36 = self.s(v).b36;
-        if self.f.e2e0 == 21 && self.s(v).fba8 != 2 && self.s(v).hit.b46 != 0 {
-            self.launch_over_edge(v, g);
+        if self.s(v).fba8 != 2 {
+            self.over_edge(v, g);
         }
         let s = self.me(v);
         (s.b5b, s.b5a) = (0, 1);
@@ -1083,8 +1134,8 @@ impl Ac<'_> {
     /// cone 0x11C7, else 0x31C7: [64FC40 + v] 0 / 1 / 2 by which and its side): the wall kept (0x5AE750 + 16v where it
     /// is met, [64FC18 + 4v] its way, [64FC20 + 4v], [64FC28 + v], [64FC38 + 4v] -1, [64FC10 + v] 1) and the reaction
     /// 0x5AAE10's by the blow's kind (+0xC) and a hit from behind (0x2C2728 swaps the kind first for kind 2), 0x231 /
-    /// 0x232 when lifted (+0x36), its yaw to the wall, [64FBA8 + v] 2. shortcut: the stage objects first (0x3066E8:
-    /// stages 1, 13, 15, 19, 34, 41, 42) are not ported, and [64FC30 + 4v] (0 here) is not held.
+    /// 0x232 when lifted (+0x36), its yaw to the wall, [64FBA8 + v] 2. The stage's objects come first (0x3066E8,
+    /// [64FC38 + 4v] which).
     fn wall_hit(&mut self, v: usize, q: usize, r: [u8; 16], g: &Ground) {
         const WALLED: [u16; 6] = [0x223, 0x224, 0x22D, 0x22E, 0x273, 0x274];
         let walls = |k: u32| matches!(k, 0xA..=0xD | 0x10 | 0x11 | 0x14 | 0x15 | 0x18);
@@ -1100,8 +1151,15 @@ impl Ac<'_> {
         let back = f32::from_bits(0x3E99_999A);
         let (x, z) = (s.pos[0] - sin16(way as i32) * back, s.pos[2] - cos16(way as i32) * back);
         let reach = reach + back;
-        let mut w = g.ray((reach, 0xAAA, 0x11C7), x, z, way, 1);
-        if walls(w.kind) {
+        let post = post_ray(self.f.e2e0, self.f.e32d, x, z, reach, way, 0xAAA);
+        let mut w = post.map_or_else(|| g.ray((reach, 0xAAA, 0x11C7), x, z, way, 1), |(_, w)| w);
+        if post.is_some() {
+            self.me(v).fc40 = match (w.angle.wrapping_sub(way).wrapping_add(0x8000) & 0xFFFF) as i32 - 0x8000 {
+                0xAAB.. => 2,
+                ..-0xAAA => 1,
+                _ => 0,
+            };
+        } else if walls(w.kind) {
             self.me(v).fc40 = 0;
         } else {
             w = g.ray((reach, 0xAAA, 0x31C7), x, z, way, 1);
@@ -1114,7 +1172,7 @@ impl Ac<'_> {
         }
         let m = self.me(v);
         m.x750 = [x + sin16(w.angle as i32) * w.dist, 0.0, z + cos16(w.angle as i32) * w.dist];
-        (m.fc18, m.fc20, m.fc28, m.fc30, m.fc38, m.fc10) = (w.angle.wrapping_sub(w.off) & 0xFFFF, w.dist, w.kind as u8, 0, -1, 1);
+        (m.fc18, m.fc20, m.fc28, m.fc30, m.fc38, m.fc10) = (w.angle.wrapping_sub(w.off) & 0xFFFF, w.dist, w.kind as u8, 0, post.map_or(-1, |(i, _)| i as i32), 1);
         let to = w.angle.wrapping_sub(0x4000);
         let mut kind = r[0xC];
         if kind == 2 {
@@ -1499,13 +1557,20 @@ impl Ac<'_> {
 
     /// 0x29F818: a tumble's start: its speed what its place moved the frame before (0x531B80: now - before; y less
     /// 0.006 [64B4C4], at most 0), its fall 0.006; in a wall throw (0x2B8EA0 kind 5) straight down at 0.3 ([64B4CC]),
-    /// no fall. shortcut: stage 3's lower floor (with [64E313] 1: 3.0 from the foe) is not ported.
+    /// no fall. On stage 3 by its fall [64E313] 1 it starts 3.0 from the foe, straight down.
     pub(super) fn tumble_off(&mut self, p: usize) {
         let k = f32::from_bits(0x3BC4_9BA6);
         let m = self.me(p);
         let [now, was] = m.place;
         let vy = now[1] - was[1] - k;
         (m.vel, m.f4b0) = ([now[0] - was[0], if 0.0 < vy { 0.0 } else { vy }, now[2] - was[2]], k);
+        if self.f.e2e0 == 3 && self.f.e313 == 1 {
+            let foe = self.s(p ^ 1).pos;
+            let m = self.me(p);
+            let way = atan2(m.pos[0] - foe[0], m.pos[2] - foe[2]).into();
+            (m.pos[0], m.pos[2]) = (foe[0] + sin16(way) * 3.0, foe[2] + cos16(way) * 3.0);
+            m.vel = [0.0, f32::from_bits(0xBE99999A), 0.0];
+        }
         if self.wall_throw(p, 5) {
             let m = self.me(p);
             (m.vel[1], m.vel[0], m.f4b0) = (f32::from_bits(0xBE99_999A), 0.0, 0.0);
@@ -1528,25 +1593,41 @@ impl Ac<'_> {
         }
     }
 
+    /// 0x2BD2B8: how far inside (< 0: outside) the place a fall may end at (`x`, `z`) is and the way out: a circle on stages
+    /// 3 (but its fall [64E313] 1), 16, 26, 35 and 33 (0x5A7EF0..), a box on 30, else the walls (0x307D18).
+    fn landing(&self, [x, z]: [f32; 2], g: &Ground) -> crate::rules::ground::Wall {
+        use crate::rules::ground::Wall;
+        let (dx, dz, r) = match self.f.e2e0 {
+            3 if self.f.e313 == 0 => (x + 7.0, z - 2.0, 8.0),
+            16 | 26 | 35 => (x + 3.0, z - 2.0, 4.0),
+            33 => (x - 10.0, z + 5.0, 3.0),
+            30 => (x - x.clamp(-3.0, 3.0), z - z.clamp(-10.0, 10.0), 0.0),
+            _ => return g.nearest(x, z, 3),
+        };
+        if r == 0.0 && dx == 0.0 && dz == 0.0 {
+            return Wall::default();
+        }
+        let angle = u32::from(atan2(dx, dz)).wrapping_add(0x8000);
+        Wall { kind: 8, dist: r - (dx * dx + dz * dz).sqrt(), angle, ..Wall::default() }
+    }
+
     /// 0x29FA00: where a tumbling `p` comes down (0x531C00, at the ground's height): its place after the frames left
     /// (0x2A0988) at its x / z speed, unless that is over a wall (0x2BD2B8): flying at it, a third of the speed;
     /// still within 1.0 of it, kept 1.0 off; with the fall's spot ([64FBEA]: 0x5AE740) the speed and step turned
     /// towards it, both sides tumbling moved by the step's change ([64FCB0] 1). State 1's 0x33 lands at the place.
-    /// shortcut: 0x2BD2B8 on stages 3 (lower floor), 0x10, 0x1A, 0x1E, 0x21 and 0x23 (their own circles / box) is
-    /// not ported: it is 0x307D18 there too.
     pub(super) fn tumble_aim(&mut self, p: usize, g: &Ground) {
         let t = self.tumble_frames(p, g) as f32;
         let s = self.s(p);
         let mut d = if 0.0 < t { [s.vel[0] * t, s.vel[2] * t] } else { [0.0, 0.0] };
         let mut at = [s.pos[0] + d[0], s.pos[2] + d[1]];
         if !(s.state == 1 && s.action == 0x33) {
-            let mut w = g.nearest(at[0], at[1], 3);
+            let mut w = self.landing(at, g);
             if 8 <= w.kind && w.dist <= 0.0 && 0.0 < t && 0x7FFF < (i32::from(atan2(d[0], d[1])) - w.angle as i32 + 0x4000) & 0xFFFF {
                 let m = self.me(p);
                 d = [d[0] / 3.0, d[1] / 3.0];
                 (m.vel[0], m.vel[2]) = (m.vel[0] / 3.0, m.vel[2] / 3.0);
                 at = [m.pos[0] + d[0], m.pos[2] + d[1]];
-                w = g.nearest(at[0], at[1], 3);
+                w = self.landing(at, g);
             }
             if 8 <= w.kind && w.dist - 1.0 <= 0.0 {
                 let a = w.angle as i32;
@@ -2196,4 +2277,9 @@ const KO_REMAP: [(u16, u16); 5] = [(0x60, 0x114), (0x5C, 0x88), (0x5E, 0x8A), (0
 /// 0x2C20F0: a hold code that misses ([64FAB0]-free slides read it too): 0xFFEB..0xFFF4 and kinds 1 / 3 / 5.
 fn miss_kind(c: u16) -> bool {
     matches!(c, 1 | 3 | 5 | 0xFFEB..=0xFFF4)
+}
+
+/// A hit's side (+0x45) from behind.
+fn behind(b45: u8) -> bool {
+    matches!(b45, 1 | 4 | 6 | 9 | 0xB)
 }

@@ -171,6 +171,28 @@ impl Ground {
         })
     }
 
+    /// What 0x3053B8 changes in the ground it loads for `stage`: 3 loses the top attribute bit in four rectangles
+    /// of cells (0x3089A8, 0x5C9E18: first row and column, last row and column), 13 has its walls 0xD / 0xC as 0x11 /
+    /// 0x10 (0x308A88).
+    #[must_use]
+    pub fn as_loaded(mut self, stage: u8) -> Ground {
+        const OFF: [[usize; 4]; 4] = [[61, 63, 176, 181], [177, 95, 208, 181], [209, 95, 217, 158], [218, 95, 228, 137]];
+        if stage == 3 {
+            for [r0, c0, r1, c1] in OFF {
+                for (r, c) in (r0..=r1).flat_map(|r| (c0..=c1).map(move |c| (r, c))) {
+                    if let Some(high) = self.grid.get_mut(2 * (r * self.row as usize + c) + 1) {
+                        *high &= 0x7F;
+                    }
+                }
+            }
+        } else if stage == 13 {
+            for e in self.edges.iter_mut().filter(|e| matches!(e.kind, 0xC | 0xD)) {
+                e.kind += 4;
+            }
+        }
+        self
+    }
+
     /// 0x305668: the height at (`x`, `z`): the grid's four corners weighted (x the rows), + base + 1 (level: always); off the grid
     /// base + 1.
     pub fn height(&self, x: f32, z: f32) -> f32 {
@@ -240,8 +262,7 @@ impl Ground {
     /// 0, 7, 0x15, 0x23, 0x2A standing from the set up 0x3049E4). Per place 1..0x29 (sides x -11.6, z -2.4, x 4.0;
     /// edges 45 + place, points 44 + place of the set up's 82 / 82): standing an edge of kind 0xC; else kind 0xE, its
     /// point moved back (x -10.4, z -3.6, x 2.8) unless the left one stands, and edges of kind 8 (0xA by a corner) bent
-    /// 0.4 in to the standing neighbours, new points from 82 on. shortcut: the standing fences' boxes (gp+0x5E4, for
-    /// 0x2BAA00's stage 19 case) are not kept.
+    /// 0.4 in to the standing neighbours, new points from 82 on.
     pub fn fenced(&self, standing: [bool; 24]) -> Ground {
         const MAP: [usize; 24] = [1, 2, 3, 4, 8, 9, 10, 11, 0x11, 0x12, 0x13, 0x14, 0x16, 0x17, 0x18, 0x19, 0x1F, 0x20, 0x21, 0x22, 0x26, 0x27, 0x28, 0x29];
         let k = f32::from_bits;
@@ -305,6 +326,21 @@ impl Ground {
             };
         }
         g
+    }
+
+    /// 0x304E2C (gp+0x5E4): stage 19's standing fences as the lines a fighter over the edge slides along, 0.75 in.
+    pub(super) fn fence_lines(&self) -> Vec<[f32; 4]> {
+        let fences = self.edges.iter().filter(|e| e.kind == 0xC);
+        let line = |e: &Edge| {
+            let (a, b) = self.ends(e);
+            let [dx, dz] = match e.angle {
+                0x4000 => [0.75, 0.0],
+                0x8000 => [0.0, -0.75],
+                _ => [-0.75, 0.0],
+            };
+            [b[0] + dx, b[1] + dz, a[0] + dx, a[1] + dz]
+        };
+        fences.map(line).collect()
     }
 
     /// A wall edge's two points.
@@ -409,30 +445,10 @@ impl Ground {
 
     /// 0x307290: the wall a reach from (`x`, `z`) at way `angle` meets (`q`: the reach, the half width of its way
     /// (0x7FFF and over: any), the half width of a cone; 0x3077C0 per edge), mode 0 the nearest, 1 / 3 the one most
-    /// along the way, 2 the one least off it (3: the kinds 0x2BBDC0 takes); modes below 3 only when no other edge
-    /// crosses the way to it first (0x3070F8, 0.001 [64B904] short of it). shortcut: mode 3 (0x2BBDC0) not ported.
+    /// along the way, 2 the one least off it; only when no other edge crosses the way to it first (0x3070F8,
+    /// 0.001 [64B904] short of it).
     pub fn ray(&self, q: (f32, i32, i32), x: f32, z: f32, angle: u32, mode: u32) -> Wall {
-        if self.points.is_empty() || self.edges.is_empty() || q.0 <= 0.0 || q.1 < 0 || q.2 < 0 || mode >= 3 {
-            return Wall::default();
-        }
-        let off = |w: u32| (((w.wrapping_sub(angle).wrapping_add(0x8000) & 0xFFFF) as i32 - 0x8000) as f32).abs();
-        let off2 = |w: u32| ((((w.wrapping_add(0x8000)) & 0xFFFF) as i32 - 0x8000) as f32).abs();
-        let mut best: Option<(Wall, &Edge)> = None;
-        for e in self.edges.iter().filter(|e| Self::takes(0, e.kind)) {
-            let Some(w) = self.reach(q, x, z, angle, mode, e) else { continue };
-            let take = match &best {
-                None => true,
-                Some((b, _)) => match mode {
-                    0 => w.dist < b.dist,
-                    1 => off(w.angle) < off(b.angle),
-                    _ => off2(w.off) < off2(b.off),
-                },
-            };
-            if take {
-                best = Some((w, e));
-            }
-        }
-        let Some((w, be)) = best else { return Wall::default() };
+        let Some((w, be)) = self.ray_to(q, x, z, angle, mode, |k| Self::takes(0, k)) else { return Wall::default() };
         let mut near = (w.dist - 0.001, be);
         for e in self.edges.iter().filter(|e| Self::takes(0, e.kind)) {
             if let Some(d) = self.cross(x, z, w.angle, e)
@@ -442,10 +458,36 @@ impl Ground {
                 near = (d, e);
             }
         }
-        if !std::ptr::eq(near.1, be) {
-            return Wall::default();
+        if std::ptr::eq(near.1, be) {
+            w
+        } else {
+            Wall::default()
         }
-        Wall { kind: be.kind.into(), angle: w.angle & 0xFFFF, ..w }
+    }
+
+    /// 0x307290 before its last check (all of its mode 3, whose kinds 0x2BBDC0 `takes`): the wall and its edge.
+    pub(super) fn ray_to(&self, q: (f32, i32, i32), x: f32, z: f32, angle: u32, mode: u32, takes: impl Fn(u8) -> bool) -> Option<(Wall, &Edge)> {
+        if self.points.is_empty() || self.edges.is_empty() || q.0 <= 0.0 || q.1 < 0 || q.2 < 0 {
+            return None;
+        }
+        let off = |w: u32| (((w.wrapping_sub(angle).wrapping_add(0x8000) & 0xFFFF) as i32 - 0x8000) as f32).abs();
+        let off2 = |w: u32| ((((w.wrapping_add(0x8000)) & 0xFFFF) as i32 - 0x8000) as f32).abs();
+        let mut best: Option<(Wall, &Edge)> = None;
+        for e in self.edges.iter().filter(|e| takes(e.kind)) {
+            let Some(w) = self.reach(q, x, z, angle, mode, e) else { continue };
+            let take = match &best {
+                None => true,
+                Some((b, _)) => match mode {
+                    0 => w.dist < b.dist,
+                    1 | 3 => off(w.angle) < off(b.angle),
+                    _ => off2(w.off) < off2(b.off),
+                },
+            };
+            if take {
+                best = Some((w, e));
+            }
+        }
+        best.map(|(w, e)| (Wall { angle: w.angle & 0xFFFF, ..w }, e))
     }
 
     /// 0x3077C0: the nearest point of edge `e` (from its inner side, within the reach `q.0`) inside the way's half width
@@ -642,6 +684,18 @@ impl Ground {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn two_lower_floors_change_as_they_load() {
+        let edge = |kind| Edge { kind, ..Edge::default() };
+        let g = Ground { row: 266, rows: 266, grid: [0, 0xE3].repeat(266 * 266), edges: vec![edge(0xC), edge(0xD), edge(0xB)], ..Default::default() };
+        let kinds = |g: &Ground| g.edges.iter().map(|e| e.kind).collect::<Vec<_>>();
+        let three = g.clone().as_loaded(3);
+        let [inside, corner, outside] = [(61, 63), (228, 137), (229, 137)].map(|(r, c)| three.raw(r, c));
+        assert_eq!((inside, corner, outside, kinds(&three)), (0x6300, 0x6300, 0xE300, vec![0xC, 0xD, 0xB]));
+        assert_eq!(kinds(&g.clone().as_loaded(13)), [0x10, 0x11, 0xB]);
+        assert_eq!(g.clone().as_loaded(12), g);
+    }
 
     #[test]
     fn cage_keeps_fast_steps_inside_all_eight_faces() {

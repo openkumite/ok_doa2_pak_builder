@@ -46,11 +46,17 @@ pub fn manifest(root: &Path) -> Result<Value> {
     Ok(m)
 }
 
-/// Stage 12 can fall through any of four windows into stage 13. When
-/// present, its four landing maps follow stage 12's four ground variants.
+/// The VERSUS arenas whose fall leads to a stage of its own, and that stage.
+const BELOW: [(u8, u8); 7] = [(0, 3), (8, 33), (10, 11), (12, 13), (21, 30), (34, 35), (41, 42)];
+
+/// The stage under `stage`, or the one it is under; `stage` itself without one.
+pub fn other_stage(stage: u8) -> u8 {
+    BELOW.iter().find_map(|&(a, b)| if a == stage { Some(b) } else { (b == stage).then_some(a) }).unwrap_or(stage)
+}
+
+/// The stage's ground for [64E313]: its four, then the stage below's four ([64E34E] 1).
 pub fn ground_index(f: &commands::Fight, tiers: &[ground::Ground]) -> usize {
-    let offset = if f.e2e0 == 13 && f.e34e == 1 && tiers.len() >= 8 { 4 } else { 0 };
-    let i = offset + usize::from(f.e313);
+    let i = if f.e34e == 1 { 4 + usize::from(f.e313 & 3) } else { usize::from(f.e313) };
     if i < tiers.len() {
         i
     } else {

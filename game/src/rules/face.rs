@@ -938,19 +938,19 @@ pub(super) fn frame_with_lamp(f: &mut Fight, d: [&Fighter; 2], c: &Common, lamp:
 }
 
 /// 0x237ED0 (per player, before the rest): the face set up again (the morph taken 0) when the player comes on
-/// (+0x53 newly, not with [64E4E0] 2), on a round's start ([64E4E1] 0 newly), the replay's start or jump, or when the
-/// win pose is newly held (0x2C76E8). shortcut: the morphs themselves (the records +0x64.., their functions 0x4799F8)
-/// and the changes of character, costume, slot or stage (none in a fight) are not ported.
+/// (+0x53 newly, not with [64E4E0] 2), on a round's start ([64E4E1] 0 newly), the replay's start or jump, on another
+/// stage (a fall: +0x14), or when the win pose is newly held (0x2C76E8). shortcut: the morphs themselves (the records +0x64.., their functions 0x4799F8)
+/// and the changes of character, costume or slot (none in a fight) are not ported.
 fn set_up(f: &mut Fight, d: [&Fighter; 2]) {
-    let (e4e1, e4e0, f400) = (f.e4e1, f.e4e0, f.replay.f400);
+    let (e4e1, e4e0, f400, stage) = (f.e4e1, f.e4e0, f.replay.f400, f.e2e0);
     for p in 0..2 {
         let held = crate::rules::skeleton::story_hold(f, p);
         let s = &mut f.sides[p];
         let replay = e4e1 == 3 && (f400 != 0 || s.face_e != 3);
-        let again = s.face_c == 0 && e4e0 != 2 || e4e1 == 0 && s.face_e != 0 || replay || held && !s.face_1a;
+        let again = s.face_c == 0 && e4e0 != 2 || e4e1 == 0 && s.face_e != 0 || replay || held && !s.face_1a || s.face_14 != stage;
         (s.face_1a, s.face_c) = (held, s.b53);
         if s.b53 != 0 && again {
-            s.face = 0;
+            (s.face, s.face_14) = (0, stage);
             f.faces[p] = Default::default();
             f.hands[p] = [false, true].map(|second| Hand::new(s.chr, second));
             // (0x2380F0: +0x28, all its hands drawn this frame)
