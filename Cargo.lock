@@ -425,7 +425,7 @@ dependencies = [
 [[package]]
 name = "ee"
 version = "0.1.0"
-source = "git+https://github.com/openkumite/ok_doa2_converter?branch=main#200bc237d5d0ed82f4251e83815de7115817d88d"
+source = "git+https://github.com/openkumite/ok_doa2_converter?branch=main#62ec8c1359b60c38bf92e3589a989e579babedff"
 
 [[package]]
 name = "either"
@@ -1234,7 +1234,7 @@ dependencies = [
 [[package]]
 name = "ok_doa2_converter"
 version = "0.1.0"
-source = "git+https://github.com/openkumite/ok_doa2_converter?branch=main#200bc237d5d0ed82f4251e83815de7115817d88d"
+source = "git+https://github.com/openkumite/ok_doa2_converter?branch=main#62ec8c1359b60c38bf92e3589a989e579babedff"
 dependencies = [
  "anyhow",
  "ee",

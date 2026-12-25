@@ -82,6 +82,7 @@ impl Play {
         };
         match Bout::load(r, &self.root, &self.choices, self.pick, seed, cpu) {
             Ok(b) => {
+                crate::bout::silence();
                 kumite_sdk::log(&format!("DOA2 match {}: {} vs {} on {}", self.matches + 1, b.names[0], b.names[1], self.choices.stages[self.pick.stage]));
                 crate::bout::play_music(b.music(self.matches).as_ref());
                 kumite_sdk::share_keyboard(self.mode == VERSUS);
@@ -95,6 +96,7 @@ impl Play {
 
     fn leave(&mut self) {
         self.bout = None;
+        crate::bout::silence();
         crate::bout::play_music(None);
         kumite_sdk::share_keyboard(false);
         kumite_sdk::release_keys();

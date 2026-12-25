@@ -76,6 +76,7 @@ pub(in crate::rules) fn ground<'a>(f: &commands::Fight, tiers: &'a [ground::Grou
 /// the fight logic 0x2C7B18 (the state machines, the move start), the motion task 0x29A5C8 (the motions, the skeletons
 /// on the stage's ground: of its `tiers` the one [64E313] picks), the HUD `hud` when it is drawn.
 pub fn frame(f: &mut commands::Fight, d: [&chooser::Fighter; 2], c: &chooser::Common, tiers: &[ground::Ground], pads: [input::Pad; 2], hud: Option<&mut hud::Hud>) {
+    f.heard.clear();
     // the HUD task (0x66BC50, 0x2500F8) keeps the phase of its last frame (+0x2A) as the physics task does [64F4A8]
     let hud_reset = f.e4e1 == 0 && f.f4a8 != 0;
     let Some(before) = ground(f, tiers) else {

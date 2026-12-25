@@ -8,7 +8,7 @@
 //! 3) and the round's start / end changes (0x218A68's other branches) are not ported; each spot says which.
 
 use super::chooser::Common;
-use super::commands::Fight;
+use super::commands::{Fight, Heard};
 use super::ground::{Ground, Wall};
 use super::vmath::{atan2, cos16, madd, normalize, sin16, tan, Mat};
 use crate::rules as doa2;
@@ -480,7 +480,7 @@ pub fn frame(f: &mut Fight, c: &Common, g: &Ground) {
 /// +1 a frame, 0x77F.. back to 0x707) shake the camera: [6530E8] at 0x243 (4) and 0x3BF, 0x3FB, 0x5DB, 0x617 (3)
 /// (0x32A2B8), then [653102] at 0x1BE, 0x1D7, 0x1F0, 0x20E and 0x617 (1; 0x32A3A0). shortcut: the clocks' start
 /// ([64EF60], [65081C]), [64E4DF] 0 / 2, [64E54D] 7 on [6530E8], 0x32A3A0's sound check 0x272A08 (taken as loaded),
-/// the sounds and the other stages' tasks are not ported.
+/// and the other stages' tasks are not ported.
 pub fn stage_task(f: &mut Fight, g: &Ground) {
     match f.e2e0 {
         // 0x30FE80's 0x3103C8 (with [64E4DF]). shortcut: its skips with [64E4DF] 2 / [64E4F4] 1 and in replays
@@ -524,6 +524,8 @@ pub fn stage_task(f: &mut Fight, g: &Ground) {
         20 => {
             if f.e4e1 != 3 {
                 blast_set_off(f);
+            } else {
+                blast_replayed(f);
             }
             f.rng_f();
             blast(f);
@@ -577,7 +579,7 @@ pub fn stage_task(f: &mut Fight, g: &Ground) {
 
 /// 0x33C4FC: stage 20's blast reset in phase 4 (once, [65327C] 0) and on the phase turning 0; set off (1) while a
 /// side is held by a danger wall (+0x40 4 or +0x63 2). shortcut: its place, way and the 22 barrels' flags
-/// (0x5ED898, 0x689738; drawing only) and the replay record's +0x48 are not ported.
+/// (0x5ED898, 0x689738; drawing only) are not ported.
 fn blast_set_off(f: &mut Fight) {
     if f.e4e1 == 4 && f.x081d != 4 && f.s20[2] == 0 {
         f.s20[0] = 0;
@@ -585,9 +587,30 @@ fn blast_set_off(f: &mut Fight) {
     if f.e4e1 == 0 && f.x081d != 0 {
         f.s20 = [0; 3];
     }
-    if f.sides.iter().any(|s| s.b40 == 4 || s.b63 == 2) {
+    let by = f.sides.iter().position(|s| s.b40 == 4 || s.b63 == 2);
+    if by.is_some() {
         f.s20[0] = 1;
     }
+    if f.e4e1 < 3
+        && let Some(r) = f.replay.newest_mut(f.e4e1, f.e2e2)
+    {
+        r.blast = by.map_or(0, |p| p as u8 + 1);
+    }
+}
+
+/// 0x33C380: stage 20's blast in the replay: out at its first frame, stepping back and from the oldest again; set off by
+/// the record's side.
+fn blast_replayed(f: &mut Fight) {
+    let Some((by, wait)) = f.replay.played().map(|r| (r.blast, r.stage)) else { return };
+    if f.replay.f3fe == 0 && matches!(by, 1 | 2) {
+        f.s20[0] = 1;
+    } else if f.x081d != 3 {
+        f.s20[0] = 0;
+    }
+    if f.replay.f3fe != 0 || f.replay.f3ff != 0 {
+        f.s20[0] = 0;
+    }
+    f.s20[2] = wait;
 }
 
 /// 0x33C7B0: stage 20's blast: set off (1) its fuse of 2 frames and [65327C] 0x32; then 0x5A frames burning (3) from
@@ -604,6 +627,7 @@ fn blast(f: &mut Fight) {
             }
             if f.s20[1] == 0 {
                 (f.s20[0], f.s20[1]) = (3, 0x5A);
+                f.heard.push(Heard::Stage(6));
                 (0..50).for_each(|_| _ = f.rng_f());
                 for _ in 0..100 {
                     (0..7).for_each(|_| _ = f.rng_f());
@@ -854,7 +878,7 @@ pub fn fence_zones(zone: u8) -> [u8; 24] {
 /// replay unless paused 0x338AA8, then the record's +0x32.. (the fences' bytes), +0x4A ([64E32D] | the falls << 4 / << 6)),
 /// 0x338F08, 0x3354D8 (a new round [64E4CE] puts the broken fences down), 0x335548, 0x3355B0 (the camera's zone).
 /// The replay's part 0x335440 (nineteen_replay); 0x338160 the pieces on the lower floor (with [64E32D]). shortcut:
-/// the fences' fall (0x339D68, 0x339158), the lights (0x339840 / 0x3397F0), the sounds and the draws are not ported.
+/// the fences' fall (0x339D68, 0x339158), the lights (0x339840 / 0x3397F0) and the draws are not ported.
 fn nineteen(f: &mut Fight) {
     if f.e4e1 != 3 {
         if f.e452 == 0 {
@@ -879,12 +903,15 @@ fn nineteen(f: &mut Fight) {
         0 if !matches!(f.e4e1, 3 | 4) => fences_reset(s),
         0 => {}
         1 => {
-            // 0x338FC8: 32 pieces from the place broken (drawn: 3 floats and 4 randoms each); the sound 0x2B0928(6)
+            // 0x338FC8: 32 pieces from the place broken (drawn: 3 floats and 4 randoms each)
             for _ in 0..32 {
                 (0..3).for_each(|_| _ = f.rng_f());
                 (0..4).for_each(|_| _ = f.rand());
             }
             (f.s19.timer, f.s19.state) = (0x55, 2);
+            if f.e452 == 0 {
+                f.heard.push(Heard::Stage(6));
+            }
         }
         _ => {}
     }
@@ -1080,7 +1107,7 @@ fn pieces(f: &mut Fight) {
 /// again (all with [gp+0x8FC] < 4 and [gp+0x8FD] < 11, else the last 30), the shake 20 frames, every group 0x28; a
 /// fighter's point (0x33B070) at a kick place with no frames left kicks the last 10 stacked pieces up from it at 4x
 /// the point's move (0x33B240; 0x33A138), the place 0x28 frames; its group (0x33B430) 0x28 when 0; the points kept
-/// (0x33B3C0); unless paused the frames counted down. shortcut: the sounds (0x2B0928 0x4000 / 0x4001) are not ported.
+/// (0x33B3C0); unless paused the frames counted down.
 fn kicks(f: &mut Fight) {
     let s = &mut f.s19;
     if s.fall[0] == 1 || s.fall[1] == 1 {
@@ -1099,6 +1126,9 @@ fn kicks(f: &mut Fight) {
         let k = &mut f.s19.pieces;
         (k.top, k.x8fa, k.groups) = (0, 20, [0x28; 11]);
         f.s19.fall = [0, 0];
+        if f.e452 == 0 {
+            f.heard.extend([0x4000, 0x4001].map(Heard::Stage));
+        }
     }
     if let Some((side, point, place)) = kick_place(f) {
         let row = KICKS[place];
@@ -1128,6 +1158,9 @@ fn kicks(f: &mut Fight) {
             }
             let k = &mut f.s19.pieces;
             (k.kicks[place], k.top) = (0x28, 0);
+            if f.e452 == 0 {
+                f.heard.push(Heard::Stage(0x4001));
+            }
         }
         // 0x33B430
         if let Some(g) = f.s19.pieces.groups.get_mut(f32::from_bits(row[3]) as usize)
@@ -1401,7 +1434,7 @@ fn rail_spark(f: &mut Fight, s: &mut Fire, force: bool) {
 /// floats a burn); a side's +0x61 changing ends its sparks and burn, the phase turning 0 / 3, a jump back or a side's
 /// 0x2C76E8 changing all; then the sparks and flames age (0x35E788, 0x35EF48). shortcut: [4898F0] (+0x64), the
 /// fighters' weights 0x2470C8 (+0x63, taken as below 4: all 48 sparks and 12 flames), [64E4DF] 2 with [64E4F4] 1,
-/// the sounds (0x35C6C0, 0x2B0928), the lights (0x35FFE0 / 0x3601F0) and the draws are not ported.
+/// the lights (0x35FFE0 / 0x3601F0) and the draws are not ported.
 fn thirty_seven(f: &mut Fight) {
     let mut s = f.s37;
     let paused = f.e452 != 0;
@@ -1433,6 +1466,7 @@ fn thirty_seven(f: &mut Fight) {
                 f.rand();
                 f.rand();
             }
+            f.heard.push(Heard::Stage(0x4003));
         }
         // 0x35F250
         if f.e4e1 == 3 {
@@ -1474,6 +1508,7 @@ fn thirty_seven(f: &mut Fight) {
         s.blast[2] += 1;
         if s.blast[0] >= 0 && s.blast[1] >= 0 {
             if s.blast[0] == start {
+                f.heard.extend([0x4004, 0x4005].map(Heard::Stage));
                 s.sparks.iter_mut().filter(|x| x.1 == 0).for_each(|x| x.0 = -1);
                 for _ in 0..48 {
                     let Some(i) = slot(&s.sparks, |x| i32::from(x.0), true) else { break };
@@ -1889,7 +1924,7 @@ impl RigMotion {
 /// [5F7B40] the bolts' set: 1, all six), 0x361910 (the flash), 0x361B20 (the bolts, a random number for each one not
 /// striking: 1 in 120 strikes), 0x361ED0 (the shake 2 at the cycle's 0x6A), 0x361090 and 0x360A58 (a float each).
 /// shortcut: [5F7B40] 0 (bolts 3..5 only: a player's +0x53 and [64E3C7] set and the save's play records past 0x2470C8 /
-/// 0x2471A0's limits) and the sounds (0x2B0928) are not ported; the water (0x30F580..) is crate::rules::water's.
+/// 0x2471A0's limits) is not ported; the water (0x30F580..) is crate::rules::water's.
 fn thirty_eight(f: &mut Fight, g: &Ground) {
     let s = &mut f.s38;
     if matches!(f.e308, 1 | 2) {
@@ -1936,9 +1971,16 @@ fn thirty_eight(f: &mut Fight, g: &Ground) {
             f.s38.bolts[i] = (1, 0);
         }
     }
+    // (the wind once, the machine's strokes)
+    if !std::mem::replace(&mut f.wind, true) {
+        f.heard.push(Heard::Stage(0x4005));
+    }
     let s = &mut f.s38;
-    if s.cycle == 0x6A && f.e4e1 != 4 {
-        f.cam.shake(2);
+    match s.cycle {
+        0x19 => f.heard.push(Heard::Stage(0x4001)),
+        0x60 => f.heard.push(Heard::Stage(0x4000)),
+        0x6A if f.e4e1 != 4 => f.cam.shake(2),
+        _ => {}
     }
     s.spin = if s.spin + 0x28 < 0x2AAB { s.spin + 0x28 } else { 0 };
     s.cycle = if s.cycle + 1 < 0xB5 { s.cycle + 1 } else { 0 };
@@ -2194,8 +2236,15 @@ fn nine(f: &mut Fight) {
             0x3BF | 0x3FB | 0x5DB | 0x617 => f.cam.shake(3),
             _ => {}
         }
-        if f.ef60 == 0 && f.e4df != 0 && f.e4e1 != 3 && f.mode != 7 && matches!(f.x3102, 0x1BE | 0x1D7 | 0x1F0 | 0x20E | 0x617) {
-            f.cam.shake(1);
+        if f.ef60 == 0 && f.e4df != 0 && f.e4e1 != 3 && f.mode != 7 {
+            match f.x3102 {
+                0x1BE | 0x1D7 | 0x1F0 | 0x20E | 0x5DB => f.heard.push(Heard::Stage(0x4005)),
+                0x101 | 0x21B | 0x3FB | 0x617 => f.heard.push(Heard::Stage(0x4004)),
+                _ => {}
+            }
+            if matches!(f.x3102, 0x1BE | 0x1D7 | 0x1F0 | 0x20E | 0x617) {
+                f.cam.shake(1);
+            }
         }
     }
 }
@@ -2291,6 +2340,7 @@ fn lamps(f: &mut Fight) {
                 for _ in 0..(160 + 25) * 7 + 7 * 4 + 160 * 2 + 25 * 6 {
                     f.rand();
                 }
+                f.heard.push(Heard::Stage(6));
                 (3, 0x5A)
             }
             3 if f.e452 != 0 => (s, t),
@@ -3153,6 +3203,7 @@ fn spray_five(f: &mut Fight) {
             for _ in 0..7 * 5 {
                 f.rng_f();
             }
+            f.heard.push(Heard::Stage(0x4000));
             f.water.drops.clear();
             for _ in 0..180 {
                 for _ in 0..7 {

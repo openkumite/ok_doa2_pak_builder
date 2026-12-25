@@ -4,12 +4,12 @@
 //! Sound (audio/sound.json): the sounds the move scripts ask for (the queue 0x531870, equal to the game's per frame),
 //! the announcer by the messages [64E4F1] / [64E4F3] the round sets, the VS music by the game's rotation.
 //! The CPU (`doa2::cpu`, the game's own AI) is at the options' NORMAL.
-//! shortcut: no menus of the game's own, the sounds' pans (0x2B0B18) and stage sounds (stage banks, danger zones) not
-//! played; upgrade: the game's menu.json.
+//! The stages' sounds (their banks: the converter's `stages`) are asked by the rules' stage tasks (`Fight::heard`).
+//! shortcut: no menus of the game's own, the sounds' pans (0x2B0B18) not played; upgrade: the game's menu.json.
 use crate::gpu::{Camera, Renderer, SkinnedModel};
 use crate::rules as doa2;
 use crate::rules::chooser::{Common, Fighter};
-use crate::rules::commands::Fight;
+use crate::rules::commands::{Fight, Heard};
 use crate::rules::ground::Ground;
 use anyhow::{Context, Result};
 use glam::{Mat4, Vec3};
@@ -155,8 +155,8 @@ impl Sounds {
 
     /// Sound `id` (0x2B0928 / 0x2B0A88) in a fight of characters `chr`: 0x8000 + k the English stream k; below 0x37
     /// fight_se1's note id + 12, below 0x1000 fight_se2's; else the bank whose sound id is id & 0xFF00 (a fighter's
-    /// voices; the stage's are not exported), note (id + 12) & 0x7F.
-    pub fn of(&self, id: u32, chr: [u8; 2]) -> Vec<Sound> {
+    /// voices, 0x4000 stage `stage`'s), note (id + 12) & 0x7F.
+    pub fn of(&self, id: u32, chr: [u8; 2], stage: u8) -> Vec<Sound> {
         if id >= 0x8000 {
             let index = self.j["streams"][(id & 0x7FFF) as usize].as_u64();
             return index.and_then(|i| self.file(i as u32)).into_iter().collect();
@@ -164,11 +164,13 @@ impl Sounds {
         let bank = match id {
             0..0x37 => Some("fight_se1"),
             0x37..0x1000 => Some("fight_se2"),
+            0x4000..0x4100 => self.j["stages"][stage.to_string()].as_str(),
             _ => chr.iter().map(|c| &self.j["voices"][c.to_string()]).find(|v| v["id"].as_u64() == Some(u64::from(id & 0xFF00))).and_then(|v| v["bank"].as_str()),
         };
         let Some(bank) = bank else { return Vec::new() };
         let layers = self.j["banks"][bank][((id + 12) & 0x7F).to_string()].as_array().cloned().unwrap_or_default();
-        layers.iter().filter_map(|l| self.sound(&l["file"], l["gain"].as_f64()? * SE_LEVEL, l["speed"].as_f64()?)).collect()
+        let one = |l: &Value| Some(Sound { loop_at: l["loop"].as_f64(), ..self.sound(&l["file"], l["gain"].as_f64()? * SE_LEVEL, l["speed"].as_f64()?)? });
+        layers.iter().filter_map(one).collect()
     }
 
     pub fn crossover_music(&self) -> Option<Track> {
@@ -184,6 +186,48 @@ impl Sounds {
         let bgm = self.j["bgm_of_chr"][chr as usize].as_u64()?;
         let stem = self.j["bgm"][bgm as usize].as_str()?;
         Some(Track { gain: MUSIC_LEVEL, ..Track::plain(&self.dir.join(format!("music/{stem}.flac")), true) })
+    }
+}
+
+/// A side's voice sounds keep `VOICES` of the engine's voices, so that one runs over the next but its last can be cut
+/// (0x5A5A30: the note it keyed on last); the stage's sounds have the `VOICES` after both sides'.
+const VOICES: u8 = 8;
+
+#[derive(Clone, Default)]
+struct Voices {
+    next: [u8; 3],
+    last: [Vec<u8>; 2],
+}
+
+/// The stage's sounds stopped: a match over, the next one's.
+pub(crate) fn silence() {
+    let mut out = Vec::new();
+    Voices::default().play(Heard::StageCut, |_| Vec::new(), &mut out);
+    out.iter().for_each(play_sound);
+}
+
+impl Voices {
+    /// What `h` starts (`of`: a sound id's) and stops, into `out`. shortcut: a paused fight's queue (kept by the
+    /// original) sounds again each frame; no pause menu yet, upgrade with it.
+    fn play(&mut self, h: Heard, of: impl Fn(u16) -> Vec<Sound>, out: &mut Vec<Sound>) {
+        let off = |v: u8| Sound { file: Default::default(), volume: 0.0, speed: 1.0, voice: Some(v), loop_at: None };
+        let mut take = |k: usize| {
+            let v = k as u8 * VOICES + self.next[k];
+            self.next[k] = (self.next[k] + 1) % VOICES;
+            Some(v)
+        };
+        match h {
+            Heard::Cut(p) => out.extend(self.last[p].drain(..).map(off)),
+            Heard::StageCut => out.extend((2 * VOICES..3 * VOICES).map(off)),
+            Heard::Stage(id) => out.extend(of(id).into_iter().map(|s| Sound { voice: if id < 0x4000 { None } else { take(2) }, ..s })),
+            // (0x2B0B18 keeps the banks' notes below 0x2000: a fighter's own voice)
+            Heard::Fighter(p, id @ 0x1000..0x2000) => {
+                let sounds: Vec<_> = of(id).into_iter().map(|s| Sound { voice: take(p), ..s }).collect();
+                self.last[p] = sounds.iter().filter_map(|s| s.voice).collect();
+                out.extend(sounds);
+            }
+            Heard::Fighter(_, id) => out.extend(of(id)),
+        }
     }
 }
 
@@ -259,6 +303,8 @@ pub struct Bout {
     sounds: Option<Sounds>,
     /// [64E4F1] / [64E4F3] the frame before (the announcer speaks on a change)
     said: (u8, u8),
+    /// The engine's voices: per side those of its last voice sound and the next to take (`VOICES` each), the stage's.
+    voices: Voices,
     /// the HUD task (its last frame's sprites) and their pictures (None: the pack has no hud/)
     hud: doa2::hud::Hud,
     art: Option<crate::hud::Hud>,
@@ -363,6 +409,7 @@ impl Bout {
             names: who.map(|w| w.3),
             sounds: Sounds::load(root),
             said: (0xFF, 0xFF),
+            voices: Voices::default(),
             hud: doa2::hud::Hud { widths: art.as_ref().map(|a| a.widths()).unwrap_or_default(), ..Default::default() },
             art,
         })
@@ -380,7 +427,12 @@ impl Bout {
         }
         match self.f.e2e0 {
             10 => doa2::stage::ten_lights(&mut self.lit, &self.f),
-            37 => self.gate = Some(doa2::stage::thirty_seven_gate(self.gate, &self.f)),
+            37 => {
+                let was = self.gate.unwrap_or_else(|| doa2::stage::thirty_seven_gate(None, &self.f));
+                let now = doa2::stage::thirty_seven_gate(self.gate, &self.f);
+                self.f.heard.extend(doa2::stage::thirty_seven_heard(was, now));
+                self.gate = Some(now);
+            }
             19 => {
                 let (f, s) = (&self.f, &self.f.s19);
                 let zone = |p: [f32; 3]| doa2::camera::zone19(f.e313, p[0], p[2]);
@@ -438,7 +490,14 @@ impl Bout {
     pub fn heard(&mut self) -> Vec<Sound> {
         let Some(s) = &self.sounds else { return Vec::new() };
         let chr = [self.f.sides[0].chr, self.f.sides[1].chr];
-        let mut v: Vec<Sound> = self.f.sides.iter().flat_map(|d| d.sc.sounds.iter().take(d.sc.sn as usize).flat_map(|&id| s.of(id, chr))).collect();
+        let sides = self.f.sides.iter().enumerate().flat_map(|(p, d)| {
+            let cut = (d.sc.s4 != 0).then_some(Heard::Cut(p));
+            cut.into_iter().chain(d.sc.sounds.iter().take(d.sc.sn as usize).map(move |&id| Heard::Fighter(p, id as u16)))
+        });
+        let mut v = Vec::new();
+        for h in sides.chain(self.f.heard.iter().copied()) {
+            self.voices.play(h, |id| s.of(id.into(), chr, self.f.e2e0), &mut v);
+        }
         v.extend(announced(self.f.e4f1, self.f.e4f3, self.said).and_then(|i| s.file(i)));
         self.said = (self.f.e4f1, self.f.e4f3);
         v
@@ -621,6 +680,25 @@ impl Bout {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stages_sounds_come_from_its_bank_and_a_voice_is_cut_alone() {
+        let note = |f: &str, l: Option<f64>| serde_json::json!([{"file": f, "speed": 1.0, "gain": 1.0, "loop": l}]);
+        let j = serde_json::json!({"stages": {"37": "ironhell"}, "voices": {"5": {"bank": "kasumi", "id": 0x1000}},
+            "banks": {"ironhell": {"12": note("a", Some(0.25))}, "kasumi": {"12": note("b", None)}, "fight_se1": {"18": note("c", None)}}});
+        let sounds = Sounds { dir: "audio".into(), j };
+        let of = |id: u16| sounds.of(id.into(), [5, 13], 37);
+        assert_eq!(of(0x4000)[0].loop_at, Some(0.25));
+        // (a stage without a bank, a pak from before the banks)
+        assert!(sounds.of(0x4000, [5, 13], 2).is_empty());
+        let (mut v, mut out) = (Voices::default(), Vec::new());
+        for h in [Heard::Fighter(1, 0x1000), Heard::Fighter(1, 0x1000), Heard::Stage(0x4000), Heard::Stage(6), Heard::Cut(1), Heard::Cut(1)] {
+            v.play(h, of, &mut out);
+        }
+        // both cries run on, the last one is cut (once); the stage's has its own voice, a blast none
+        assert_eq!(out.iter().map(|s| s.voice).collect::<Vec<_>>(), [Some(8), Some(9), Some(16), None, Some(9)]);
+        assert_eq!(out[4].file, std::path::PathBuf::new());
+    }
 
     #[test]
     fn crossover_changes_only_the_music_gain() {

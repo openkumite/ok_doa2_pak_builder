@@ -1,5 +1,6 @@
 //! What a stage's own draw code shows of it by the camera (drawing only: nothing here is fought with).
 
+use super::commands::Heard;
 use super::vmath::{atan2, normalize, sin16, Mat};
 use crate::rules as doa2;
 use serde_json::Value;
@@ -798,6 +799,16 @@ pub fn thirty_seven_gate(gate: Option<f32>, f: &doa2::commands::Fight) -> f32 {
     (h + step).clamp(0.0, 1.65)
 }
 
+/// 0x35C6C0's sounds as the gates go from `was` to `now`: starting, then shut or down with the first cut.
+pub fn thirty_seven_heard(was: f32, now: f32) -> Vec<Heard> {
+    let end = |h: f32| h <= 0.0 || 1.65 <= h;
+    match (was == now, end(was), end(now)) {
+        (true, ..) | (_, false, false) => Vec::new(),
+        (_, true, _) => vec![Heard::Stage(0x4000)],
+        _ => vec![Heard::StageCut, Heard::Stage(if now <= 0.0 { 0x4001 } else { 0x4002 })],
+    }
+}
+
 /// What stage 37's draw code 0x35BFC8 draws in a fight, all lifted 1 m: list 0x5F4AB8; the gate posts (0x35C3A8: a
 /// post the eye is inside of and that is within 45 degrees of the view's way draws its list at its turn, chunk 71 too
 /// with the eye above 3.4 m; then 8 x 70 turned 0x2000 each); the fence panels (0x35D348, by their depth in the view,
@@ -1282,6 +1293,9 @@ impl Cage {
         } else if !c.latched {
             f.cam.shake(2);
             c.latched = true;
+            if f.e452 == 0 {
+                f.heard.push(Heard::Stage(0x4002));
+            }
         }
         // 0x3571B0 and 0x356E74. Each side outside the eye's view decrements both
         // counters once. The replay stores only the initial contact.
@@ -1302,6 +1316,9 @@ impl Cage {
             }
         }
         let hit = c.impact.map(|t| u8::from(t == duration && duration > 0));
+        if f.e452 == 0 {
+            f.heard.extend(hit.iter().filter(|&&h| h != 0).map(|_| Heard::Stage(0x4000)));
+        }
         for (p, (s, t)) in f.sides.iter_mut().zip(&mut c.impact).enumerate() {
             // 0x357480 finds the nearest of two panels per side. Both panels
             // of a side share the same cutaway test and vibration clock.
@@ -2417,6 +2434,11 @@ mod tests {
         }
         assert!(0.0 < h && h < 0.0126);
         assert_eq!(thirty_seven_gate(Some(h), &f), 0.0);
+        assert_eq!(thirty_seven_heard(1.65, 1.6375), [Heard::Stage(0x4000)]);
+        assert_eq!(thirty_seven_heard(1.0, 0.9875), []);
+        assert_eq!(thirty_seven_heard(0.0125, 0.0), [Heard::StageCut, Heard::Stage(0x4001)]);
+        assert_eq!(thirty_seven_heard(1.6375, 1.65), [Heard::StageCut, Heard::Stage(0x4002)]);
+        assert_eq!(thirty_seven_heard(0.0, 0.0), []);
     }
 
     #[test]

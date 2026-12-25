@@ -771,6 +771,8 @@ pub fn replay_ring(r: &Ram) -> doa2::replay::Ring {
                         // ours keeps only op 0x53's records (crate::replay::Part)
                         x8e: r.u16(a + b + 0x8E),
                         x8c: r.u16(a + b + 0x8C),
+                        sounds: std::array::from_fn(|j| r.u16(a + b + 0x80 + 2 * j as u32)),
+                        cut: r.u8(a + b + 0x94) != 0,
                     }
                 };
                 let mut head = [0; 16];
@@ -790,6 +792,7 @@ pub fn replay_ring(r: &Ram) -> doa2::replay::Ring {
                     },
                     lamp: if stage == 19 { [0; 2] } else { [r.u8(a + 0x49), r.u8(a + 0x4A)] },
                     fire: if stage == 37 { [r.u8(a + 0x38), r.u8(a + 0x39)] } else { [0; 2] },
+                    blast: if stage == 20 { r.u8(a + 0x48) } else { 0 },
                     fence: if stage == 19 { std::array::from_fn(|i| r.u8(a + 0x32 + i as u32)) } else { [0; 26] },
                 }
             })
