@@ -20,10 +20,10 @@ native = ["dep:kumite_render"]
 [dependencies]
 anyhow.workspace = true
 glam = { version = "=0.34.3", features = ["bytemuck", "libm", "scalar-math", "serde"] }
-ok_pak_assets = { path = "../../ok_pak_common/assets" }
-kumite_fs = { path = "../../openkumite/crates/kumite_fs" }
-kumite_render = { path = "../../openkumite/crates/kumite_render", optional = true }
-kumite_sdk = { path = "../../openkumite/crates/kumite_sdk", features = ["ui"] }
+ok_pak_assets = { git = "https://github.com/openkumite/ok_pak_common", branch = "main" }
+kumite_fs = { git = "https://github.com/openkumite/openkumite", branch = "main" }
+kumite_render = { git = "https://github.com/openkumite/openkumite", branch = "main", optional = true }
+kumite_sdk = { git = "https://github.com/openkumite/openkumite", branch = "main", features = ["ui"] }
 ok_pak_common.workspace = true
 png = "0.18"
 serde = { version = "1", features = ["derive", "rc"] }
