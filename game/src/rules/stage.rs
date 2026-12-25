@@ -1,6 +1,6 @@
 //! What a stage's own draw code shows of it by the camera (drawing only: nothing here is fought with).
 
-use super::vmath::{normalize, sin16, Mat};
+use super::vmath::{atan2, normalize, sin16, Mat};
 use crate::rules as doa2;
 use serde_json::Value;
 
@@ -1582,6 +1582,146 @@ pub fn twenty(c: &doa2::camera::Camera) -> Vec<(u32, Mat)> {
     out
 }
 
+/// Whether stage `stage`'s chunk `chunk` is placed each frame (`Scenery::place`) instead of standing where the pack has it.
+pub fn placed(stage: u8, chunk: u32) -> bool {
+    match stage {
+        2 | 5 | 9 | 10 | 13 | 14 | 18 | 19 | 24 | 36 | 37 | 38 | 44 => true,
+        20 => matches!(chunk, 48 | 50 | 58 | 59 | 61 | 62 | 63 | 65 | 66),
+        21 => matches!(chunk, 104..=107),
+        40 => matches!(chunk, 18..=20 | 22 | 23),
+        41 => matches!(chunk, 54..=57 | 95..=104 | 115 | 122 | 126),
+        _ => false,
+    }
+}
+
+/// Stage 21's fences and lamps (0x33EB5C..0x33EFCC) by the eye's z: the lower fence (104, 105; 13 from (-35.655, -25.616,
+/// 23.533), turned -0xEC), its lamps 106 (0x5EE1C8), the upper fence (107 on 11 places, 104 and 105 on 12), whole from
+/// inside; from outside (z past 12.76) 107 at 1 - (z - 12.76) / 3 and 105 at 0.6 - (z - 12.76), neither below 0.3.
+/// shortcut: 105 stands for 103, its blended twin the pack lacks; the fences broken ([gp+0x954], [64EF60], [64EF62], the
+/// flags 0x68B1B0) are not ported; upgrade with them
+pub fn twenty_one(eye: [f32; 3]) -> Vec<(u32, Mat, f32)> {
+    const LAMPS: [[f32; 3]; 4] = [[-32.044, -20.686, 23.612], [-21.252, -21.531, 23.856], [-10.458, -22.389, 24.103], [0.336, -23.229, 24.35]];
+    let mut out = Vec::new();
+    let mut m = lifted([-35.655, -25.616, 23.533]);
+    m.rot_y(-0xEC);
+    for _ in 0..13 {
+        out.extend([(104, m, 1.0), (105, m, 1.0)]);
+        m.translate([3.6, -0.28, 0.0]);
+    }
+    out.extend(LAMPS.map(|p| (106, lifted(p), 1.0)));
+    let past = eye[2] - 12.76;
+    let (rail, mesh) = if past < 0.0 { (1.0, 1.0) } else { ((1.0 - past / 3.0).max(0.3), (0.6 - past).max(0.3)) };
+    let mut m = lifted([-24.0, -15.911, 12.761]);
+    for _ in 0..11 {
+        out.push((107, m, rail));
+        m.translate([3.0, 0.3, 0.0]);
+    }
+    let mut m = lifted([-25.523, -16.765, 12.76]);
+    for _ in 0..12 {
+        out.extend([(105, m, mesh), (104, m, 1.0)]);
+        m.translate([3.0, 0.3, 0.0]);
+    }
+    out
+}
+
+/// Stage 40's clouds at its `n`th draw (0 first; 0x366938, moved on after it by 0x366A28): each drifts from z -400 to 400
+/// in its frames, then again, its height falling away from the middle, and faces the point 800 under the stage.
+pub fn forty(n: u32) -> Vec<(u32, Mat)> {
+    // chunk, x, the frames across, the z's at the load (the table at 0x694240, 105 frames back)
+    const ROWS: [(u32, f32, u32, &[f32]); 5] = [
+        (18, 60.0, 6000, &[-200.0, -50.0, 150.0, 350.0]),
+        (20, -10.0, 10200, &[-100.0, 0.0, 100.0, 300.0]),
+        (19, -80.0, 14400, &[-250.0, 0.0, 250.0]),
+        (22, -200.0, 10200, &[-230.0, -100.0, 130.0]),
+        (23, 220.0, 10200, &[-170.0, 70.0, 250.0]),
+    ];
+    let cloud = |chunk: u32, x: f32, across: u32, start: f32| {
+        // (a frame more than `across`: it stands a frame at the end)
+        let gone = ((start + 400.0) * across as f32 / 800.0 + (n % (across + 1)) as f32) % (across + 1) as f32;
+        let z = gone * 800.0 / across as f32 - 400.0;
+        let y = if chunk >= 22 { 40.0 - z.abs() * 3.0 / 40.0 } else { 50.0 - z.abs() / 10.0 };
+        let mut m = lifted([x, y, z]);
+        m.rot_x(0x4000 - i32::from(atan2(-800.0 - y, -z)));
+        m.rot_z(i32::from(atan2(-x, -800.0 - y)));
+        m.rot_y(0x8000);
+        (chunk, m)
+    };
+    ROWS.iter().flat_map(|&(c, x, across, at)| at.iter().map(move |&z| cloud(c, x, across, z))).collect()
+}
+
+/// What stage 41's draws look at: the camera (its eye, target, yaw [64E46C] and pitch [64E468]) and per side drawn
+/// (+0x53) its place and its head (0x48F2E0).
+#[derive(Clone, Copy, Debug)]
+pub struct FortyOne {
+    pub eye: [f32; 3],
+    pub to: [f32; 3],
+    pub yaw: i32,
+    pub pitch: i32,
+    pub sides: [Option<[[f32; 3]; 2]>; 2],
+}
+
+impl FortyOne {
+    /// 0x367B78: how much of a post or lantern at `at` is drawn: whole behind both fighters; before one, the less the
+    /// nearer the eye's line to its head passes (0x21FC98), at least 0.4; one not whole goes at 3.8 to 3.4 from the eye.
+    pub fn alpha(&self, at: [f32; 3]) -> f32 {
+        let sub = |a: [f32; 3], b: [f32; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+        let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        let from_eye = sub(at, self.eye);
+        let [x, y, z] = sub(self.to, self.eye);
+        let [x, y, z, _] = normalize([x, y, z, 0.0]);
+        let mut a = 1.0f32;
+        for [pos, head] in self.sides.into_iter().flatten() {
+            let behind = dot(sub(at, pos), [x, y, z]);
+            if 0.0 <= behind {
+                continue;
+            }
+            // the distance between the sight line and the upright through `at`
+            let sight = sub(head, self.eye);
+            let across = [sight[2], 0.0, -sight[0]];
+            let off = (dot(from_eye, across).abs() / dot(across, across).sqrt()).min(1.0);
+            let off = (off - 0.5).max(0.0);
+            a = a.min(if behind <= -0.5 { off * 1.2 + 0.4 } else { (2.0 * off).max(-2.0 * behind) * 0.6 + 0.4 });
+        }
+        if a < 1.0 {
+            a = a.min(((dot(from_eye, from_eye).sqrt() - 3.4) / 0.4).clamp(0.0, 1.0));
+        }
+        a
+    }
+}
+
+/// Stage 41's banners (0x369240), columns and lanterns (0x367E60; a lantern's lid 122 0.025 under it) and the two
+/// flares (0x369610: chunk 126 turned to the camera, but for yaws 0x4800..=0xB800).
+/// shortcut: a lantern broken by a throw ([694550], 0x3681E8: chunks 39 and 41 for it) is not ported; upgrade with it
+pub fn forty_one(t: &FortyOne) -> Vec<(u32, Mat, f32)> {
+    const COLUMNS: [[f32; 2]; 10] = [[-16.0, 7.0], [-16.0, 2.0], [-16.0, -3.0], [-16.0, -8.0], [-5.0, 15.0], [5.0, 15.0], [16.0, 2.0], [16.0, -3.0], [16.0, 7.0], [16.0, -8.0]];
+    let mut out: Vec<_> = [7.0, 2.0, -3.0, -8.0].iter().zip(54..).map(|(&z, c)| (c, lifted([-15.5, 10.85, z]), 1.0)).collect();
+    out.extend(COLUMNS.iter().zip(95..).map(|(&[x, z], c)| (c, lifted([0.0; 3]), t.alpha([x, 0.0, z]))));
+    for x in [-8.75, 8.75] {
+        for z in [-7.5, -2.5, 2.5, 7.5] {
+            let a = t.alpha([x, 0.0, z]);
+            out.extend([(122, lifted([x, 0.1, z]), a), (115, lifted([x, 0.125, z]), a)]);
+        }
+    }
+    if !(0x4800..=0xB800).contains(&(t.yaw & 0xFFFF)) {
+        for x in [-20.0, 20.0] {
+            let mut m = lifted([x, 9.0, -31.0]);
+            m.rot_y(t.yaw);
+            m.rot_x(-t.pitch);
+            out.push((126, m, 1.0));
+        }
+    }
+    out.retain(|d| 0.0 < d.2);
+    out
+}
+
+/// The stage's lift of 1 m, moved to `p`.
+fn lifted(p: [f32; 3]) -> Mat {
+    let mut m = Mat::IDENTITY;
+    m.translate([0.0, 1.0, 0.0]);
+    m.translate(p);
+    m
+}
+
 /// 0x5EF530: stage 24's walls 0x3442F8 hides while the camera's yaw - 0x8000 is between the two (the second past 0xFFFF:
 /// the range wraps).
 const WALLS24: [(u32, i32, i32); 20] = [
@@ -2118,6 +2258,8 @@ pub fn blend(stage: u8, chunk: u32) -> Option<u8> {
         (36, 0 | 81 | 87..=92) => Some(3),
         // (stage 20's lamps' glows through 0x2A9308)
         (20, 48 | 50) => Some(3),
+        // (stage 21's upper fence and stage 41's columns and lanterns through 0x2A9308 as they fade)
+        (21, 105 | 107) | (41, 95..=104 | 115 | 122) => Some(3),
         // (stage 24's through 0x2A9308: the last wall and 65, 69)
         (24, 65 | 69 | 74) => Some(3),
         (14, 75) | (38, 171) | (9, 137) => Some(1),
@@ -2164,6 +2306,57 @@ pub fn forty_four(c: u32) -> Option<u32> {
 #[allow(clippy::unwrap_used)] // tests: a failure stops them
 mod tests {
     use super::*;
+
+    /// Lanterns' alphas of the original's own frames (a match of two CPUs on stage 41): behind a sight line's middle, the
+    /// band just before a fighter, the least, and one near the eye.
+    #[test]
+    fn stage_41s_lanterns_fade_as_the_games() {
+        type Row = ([f32; 2], f32, [f32; 3], [f32; 3], bool, [[f32; 3]; 2], [[f32; 3]; 2]);
+        let to = [-0.903078, 2.25961, -0.0408572];
+        let rows: [Row; 5] = [
+            ([8.75, -2.5], 0.4, [0.801574, 1.53038, -0.560399], to, false, [[-1.01852, 0.999609, 0.0], [-1.02257, 2.12783, -0.00235633]], [[0.0; 3]; 2]),
+            ([8.75, -2.5], 0.7515, [0.899306, 1.57441, -0.336687], to, false, [[-1.02356, 0.999609, 0.0], [-1.03329, 2.07501, -0.00223273]], [[0.0; 3]; 2]),
+            ([8.75, 7.5], 0.7863, [0.728337, 2.1251, 1.15202], to, true, [[-1.00264, 0.999609, 0.0], [-0.996613, 2.11962, -0.00046373]], [[1.00756, 0.999609, 0.0], [0.999902, 1.95346, -0.000608976]]),
+            ([8.75, 7.5], 0.4, [0.711153, 2.12034, 1.22105], to, true, [[-1.00263, 0.999609, 0.0], [-0.996604, 2.11954, -0.000463373]], [[1.00845, 0.999609, 0.0], [1.00015, 1.95211, -0.000903948]]),
+            (
+                [-8.75, 7.5],
+                0.9803,
+                [-5.5021, 1.91461, 1.90776],
+                [-4.31436, 1.91461, -1.58817],
+                true,
+                [[-4.74879, 0.999609, -2.20444], [-4.75359, 2.08339, -2.21076]],
+                [[-4.19737, 0.999609, -1.44258], [-4.19626, 1.97796, -1.42452]],
+            ),
+        ];
+        for (k, ([x, z], alpha, eye, to, both, one, two)) in rows.into_iter().enumerate() {
+            let t = FortyOne { eye, to, yaw: 0x8000, pitch: 0, sides: [Some(one), both.then_some(two)] };
+            assert!((t.alpha([x, 0.0, z]) - alpha).abs() < 1e-3, "{k}: {}", t.alpha([x, 0.0, z]));
+        }
+        // (all behind the fighters, the flares only toward them)
+        let t = FortyOne { eye: [0.0, 2.0, 5.0], to: [0.0, 2.0, 0.0], yaw: 0x8000, pitch: 0, sides: [None; 2] };
+        assert_eq!((forty_one(&t).len(), forty_one(&FortyOne { yaw: 0, ..t }).len()), (30, 32));
+    }
+
+    /// Two of stage 40's clouds 240 frames in, as the original drew them, and one that starts again.
+    #[test]
+    fn stage_40s_clouds_drift_as_the_games() {
+        let near = |a: &Mat, b: [[f32; 3]; 4]| b.iter().zip(&a.0).all(|(b, a)| b.iter().zip(a).all(|(b, a)| (a - b).abs() < 2e-3));
+        let at = forty(240);
+        assert_eq!(at.len(), 17);
+        assert!(near(&at[0].1, [[0.997, -0.07, 0.014], [0.072, 0.978, -0.197], [0.0, 0.198, 0.98], [60.0, 34.2, -168.0]]), "{:?}", at[0]);
+        assert!(near(&at[14].1, [[0.967, -0.252, 0.046], [0.257, 0.951, -0.173], [0.0, 0.179, 0.984], [220.0, 29.662, -151.177]]), "{:?}", at[14]);
+        assert_eq!([375, 376].map(|n| forty(n)[3].1 .0[3][2]), [400.0, -400.0]);
+    }
+
+    #[test]
+    fn stage_21s_fences_thin_from_outside() {
+        let (inside, outside) = (twenty_one([0.0, 2.0, 5.0]), twenty_one([0.0, 2.0, 14.26]));
+        assert_eq!((inside.len(), outside.len()), (65, 65));
+        assert!(inside.iter().all(|d| d.2 == 1.0));
+        assert!(inside[24].1 .0[3].iter().zip([7.534, -27.976, 24.51]).all(|(a, b)| (a - b).abs() < 2e-3), "{:?}", inside[24]);
+        assert_eq!(outside.iter().filter(|d| d.0 == 107).map(|d| d.2).next(), Some(0.5));
+        assert_eq!(outside.iter().rev().find(|d| d.0 == 105).map(|d| d.2), Some(0.3));
+    }
 
     /// Stage 38's tables (0x5F7600.., 0x5E1F08, 0x5E2278) as `forty_four` turns them are stage 44's (0x5FBC10..,
     /// 0x5E1F58, 0x5E2398): 600 frames of its draws matched ee's (doa2draw scratch p7/tmp44.rs).

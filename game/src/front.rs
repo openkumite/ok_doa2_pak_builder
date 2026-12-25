@@ -196,7 +196,7 @@ pub fn set_fog(cam: &mut Camera, t: &doa2::light::Tables, f: &doa2::commands::Fi
 /// The stage as the game draws it: every chunk lifted 1 m (its draw matrix, 0x2A8900 called from 0x32E644, is a
 /// translation by (0, 1, 0)): the fighters' and the camera's floor is at y = 1. The walls its draw code shows by the
 /// eye (`walls`: stage_data's, crate::rules::stage) are kept with their vertices (`Scenery::shown`); a stage whose draw
-/// code places its chunks itself (stage `number` 5's, 9's, 10's, 14's, 18's, 19's, 36's, 37's) keeps them all so, placed each frame (`Scenery::place`).
+/// code places chunks itself (stage `number`'s, `doa2::stage::placed`) keeps those so, placed each frame (`Scenery::place`).
 // shortcut: the lift is read from stage12's draws only; upgrade: check each stage's in an ee dump
 pub fn stage(r: &Renderer, st: &Stage, walls: &[Wall], number: u8) -> Scenery {
     let tex: Vec<_> = st.textures.iter().map(|t| r.texture_tiled(t.width, t.height, &t.rgba)).collect();
@@ -228,10 +228,7 @@ pub fn stage(r: &Renderer, st: &Stage, walls: &[Wall], number: u8) -> Scenery {
         };
         let v: Vec<StaticVertex> = m.vertices.iter().map(|v| lit(v, 1.0)).collect();
         let blend = m.chunk.and_then(|c| doa2::stage::blend(number, c)).unwrap_or(m.blend);
-        // (of stage 20's, the chunks `twenty` places)
-        if let Some(chunk) =
-            m.chunk.filter(|&c| matches!(number, 2 | 5 | 9 | 10 | 13 | 14 | 18 | 19 | 24 | 36 | 37 | 38 | 44) || number == 20 && matches!(c, 48 | 50 | 58 | 59 | 61 | 62 | 63 | 65 | 66))
-        {
+        if let Some(chunk) = m.chunk.filter(|&c| doa2::stage::placed(number, c)) {
             let v = m.vertices.iter().map(|v| lit(v, 0.0)).collect();
             // (stage 38's and 44's in their draw code's order, blended ones writing depth, as the GS's ZMSK 0 (M12's stage 44
             // GS dump); shortcut: 9's, 10's, 14's and 18's not, their listed (draw mode 2) chunks unported; upgrade with them)
