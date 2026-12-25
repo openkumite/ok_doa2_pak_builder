@@ -10,7 +10,7 @@
 use super::chooser::Common;
 use super::commands::Fight;
 use super::ground::{Ground, Wall};
-use super::vmath::{atan2, cos16, madd, sin16, tan, Mat};
+use super::vmath::{atan2, cos16, madd, normalize, sin16, tan, Mat};
 use crate::rules as doa2;
 
 const PI: f32 = std::f32::consts::PI;
@@ -3312,12 +3312,389 @@ fn lower_hall_camera(f: &mut Fight, g: &Ground) {
     f.fall_yaw = f.fall_yaw.wrapping_add(1);
 }
 
+/// 0x2134A0: whether a fall may take the stage's second view: a coin (0x2B45F0; with [64E4E0] 0 the falling side played
+/// by the CPU), never when the one falling or the thrower is beaten, Bayman (0x11) is the one looking on, or is in his throws
+/// 0x134 / 0x136 / 0x138; on stages 3 and 21 not from the places the view is blocked at (0x443800..).
+fn second_view(f: &mut Fight) -> bool {
+    let x = f.cam.x786;
+    let (p, q) = ((x & 1) as usize, (x & 1) as usize ^ 1);
+    let mut on = if f.e4e0 == 0 { f.sides[(x as usize).min(1)].b0 != 1 } else { f.rand() & 1 != 0 };
+    let played = if f.e4e1 == 3 { f.replay.played().map(|r| r.sides.map(|s| s.alive != 0)) } else { None };
+    let alive = played.unwrap_or([f.sides[0].health != 0, f.sides[1].health != 0]);
+    if x >= 2 {
+        on &= alive[0] && alive[1];
+    } else {
+        on &= alive[q] && f.sides[q].chr != 0x11;
+    }
+    on &= !(0..2).any(|i| f.sides[i].chr == 0x11 && f.cam.rec[i].b10 == 0 && matches!(f.sides[i].action, 0x134 | 0x136 | 0x138));
+    let (at, land) = (f.sides[q].pos, f.sides[p].x1c00);
+    match f.e2e0 {
+        21 => {
+            on &= !(dist2(at[0], at[2], -5.7, 4.0) < 3.0);
+            if f.ef60 != 0 {
+                on = f.e32d < 3;
+            }
+        }
+        3 => {
+            let way = normalize([-4.37, 0.0, 5.9, 1.0]);
+            let v = normalize([land[0] - at[0], 0.0, land[2] - at[2], 1.0]);
+            on &= !(dist2(at[0], at[2], 2.2, -4.6) < 3.0) && !(v[0] * way[0] + v[2] * way[2] < 0.71) && !(dist2(land[0], land[2], at[0], at[2]) < 4.0);
+            on &= f.ef60 == 0;
+        }
+        _ => {}
+    }
+    on
+}
+
+/// 0x217B80: whether stage 3's second view has the eye where it may stay: below the hall's roof or above it, or before one of
+/// its five sides ({x, z} of a point and its normal, 0x443840).
+fn open_side(eye: [f32; 3]) -> bool {
+    const SIDES: [[f32; 4]; 5] =
+        [[1.241, -3.772, -1.513, 4.472], [-3.231, -5.285, -1.272, 2.632], [-5.863, -6.557, -3.703, 5.935], [-11.618, -10.26, -3.442, 3.377], [-14.995, -13.702, -1.949, 1.046]];
+    33.465 < eye[1] || eye[1] < 28.1 || SIDES.iter().any(|&[x, z, nx, nz]| 0.0 < (eye[0] - x) * nx + (eye[2] - z) * nz)
+}
+
+/// The views of a fall 0x213308 starts but 0, 2, 6, 8 and 0xD / 0xF (`fall_mode`), for the side falling `q` over the other
+/// `p`: 1 (0x214418, stage 11), 3 / 9 (0x215588 / 0x215910, stage 3), 4 / 0xB (0x215C68 / 0x216258, stages 16, 26
+/// and 35), 5 / 0xA (0x2166F0 / 0x216948, stage 20), 0xC (0x216F08, stage 30), 0xE (0x2171E0, stage 33) and 0x10
+/// (0x217598, stage 42). Whether it is over.
+fn fall_view(f: &mut Fight, g: &Ground) -> bool {
+    const NARROW: f32 = f32::from_bits(0x3F1E_9D93);
+    const WIDE: f32 = f32::from_bits(0x3F86_0A92);
+    let k = &mut f.cam;
+    let p = (k.x786 & 1) as usize;
+    let (own, far) = (f.sides[p].pos, f.sides[p ^ 1].pos);
+    let land = f.sides[p].x1c00;
+    let ground = |v: [f32; 3]| g.height(v[0], v[2]);
+    let high = |v: [f32; 3]| v[1] - ground(v);
+    let flip = if p == 0 { 0x8000 } else { 0 };
+    let ahead = i32::from(f.e460) + flip;
+    let kept = if k.rec[0].b13 != 0 || k.rec[1].b13 != 0 { k.x2a80 as i32 } else { i32::from(f.e460) } + flip;
+    let (first, view) = (k.x7cc != 0, k.x784);
+    let (a, b) = (f.sides[0].pos, f.sides[1].pos);
+    let mid = [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5, (a[2] + b[2]) * 0.5];
+    // the point `r` from `v` toward `v` + `d` on the ground plan
+    let along = |v: [f32; 3], d: [f32; 2], r: f32| {
+        let n = super::chains::resize([d[0], 0.0, d[1], 1.0], r);
+        [v[0] + n[0], v[2] + n[2]]
+    };
+    // the eye behind the one falling, `up` over it, along the way `a`
+    let behind = |a: i32, up: f32| [far[0] - cos16(a), far[1] + up, far[2] + sin16(a)];
+    if first && !(view == 0xE && high(far) < 1.0) {
+        k.init();
+        (k.x7b0, k.x7b1, k.x7b2, k.x7b3) = (0, u8::from(matches!(view, 5 | 0xA | 0xC | 0xE)), 1, 0);
+        (k.x7c9, k.x7ca) = if view == 1 { (0, 0) } else { (1, 1) };
+        k.x7ce = u8::from(matches!(view, 5 | 0xA | 0xC | 0xE));
+        k.x7cf = u8::from(!matches!(view, 0xA | 0x10));
+        if matches!(view, 5 | 0xA | 0xC | 0xE) {
+            (k.xe0, k.xe4, k.xe8, k.xf0, k.xf4, k.xf8, k.x110, k.x114) = match view {
+                0xC => (4.0, 0.0, 4.0, 4.0, 16.0, 4.0, 0.0, 0.0),
+                0xE => (4.0, 24.0, 4.0, 4.0, 16.0, 4.0, 16.0, 16.0),
+                _ => (0.0, 0.0, 0.0, 4.0, 0.0, 4.0, 0.0, 0.0),
+            };
+            (k.cur.fov, k.cur.roll) = (NARROW, 0.0);
+        }
+        match view {
+            1 => k.x788 = if f.e313 < 3 { 0 } else { 4 },
+            3 | 9 => k.x788 = if f.e313 == 0 { 0 } else { 2 },
+            4 | 0xB => {
+                f.fall_yaw = 0;
+                k.x788 = if k.x786 == 2 {
+                    1
+                } else if dist2(own[0], own[2], land[0], land[2]) < 0.5 {
+                    2
+                } else {
+                    0
+                };
+            }
+            5 => {
+                (k.want.fov, k.want.roll) = (k.cur.fov, 0.0);
+                let corner = match (0.0 < far[2], 0.0 < far[0]) {
+                    (true, true) => 0x6000,
+                    (true, false) => 0x2000,
+                    (false, true) => 0xA000,
+                    (false, false) => 0xE000,
+                };
+                f.fall_yaw = corner - 0xC000;
+            }
+            0xC => f.fall_yaw = 0,
+            0xE => {
+                f.fall_yaw = 0;
+                if 7.0 < far[0] {
+                    k.x788 = 8;
+                }
+            }
+            _ => {}
+        }
+    } else if matches!(view, 5 | 0xC | 0xE) {
+        k.x7cf = 0;
+    }
+    if matches!(view, 4 | 0xB) {
+        k.x7cf = 0;
+    }
+    let enters = k.x788 != k.x78a;
+    match view {
+        1 => {
+            if k.x788 < 4 {
+                k.cur.target[0] = (far[0] - own[0]) * 0.25 + own[0];
+                k.cur.target[2] = (far[2] - own[2]) * 0.25 + own[2];
+            } else {
+                let n = normalize([far[0] - land[0], 1.0, far[2] - land[2], 1.0]);
+                (k.cur.target[0], k.cur.target[2]) = (n[0] + land[0], n[2] + land[2]);
+            }
+            if enters {
+                let turn = if 0.0 < own[0] { -0x5B } else { 0x5B };
+                let v = &mut k.cur;
+                match k.x788 {
+                    0 => {
+                        v.target[1] = ground(v.target) + 1.5;
+                        (v.dist, v.pitch, v.yaw, v.fov, v.roll) = (5.0, -0xAAA, ahead + 0x4000, PI * 0.25, 0.0);
+                        k.keep.yaw = turn;
+                    }
+                    1 => (v.target[1], v.yaw) = (ground(v.target) + 1.5, ahead + 0x4000),
+                    4 => {
+                        v.target[1] = ground(land) + 1.0;
+                        (v.dist, v.pitch, v.yaw, v.fov, v.roll) = (4.0, 0xAAA, ahead + 0xC000, PI * 0.25, 0.0);
+                        k.keep.yaw = -turn;
+                    }
+                    5 => (v.target[1], v.yaw) = (ground(land) + 1.0, ahead + 0xC000),
+                    _ => {}
+                }
+                k.x78a = k.x788;
+            }
+            k.cur.yaw += k.keep.yaw;
+            if matches!(k.x788, 0 | 4) {
+                k.x788 += 1;
+            }
+            far[1] < ground(far) - 1.0
+        }
+        3 | 9 => {
+            k.x78a = k.x788;
+            let v = &mut k.cur;
+            (v.roll, v.fov) = (0.0, PI * 0.25);
+            if k.x788 == 2 {
+                if view == 3 {
+                    v.target = mid;
+                    let [x, z] = along(mid, [0.0 - mid[0], 0.0 - mid[2]], 7.5);
+                    v.eye = [x, ground(mid) + 0.3, z];
+                } else {
+                    let a = kept + 0x4000;
+                    v.eye = [mid[0] - cos16(a), mid[1] + 6.0, mid[2] + sin16(a)];
+                    v.target = [mid[0], ground(mid) + 0.5, mid[2]];
+                }
+                k.x7cf = 1;
+                high(mid) < 3.0
+            } else {
+                if view == 3 {
+                    v.target = [mid[0], if a[1] < b[1] { b[1] } else { a[1] }, mid[2]];
+                    let [x, z] = along(mid, [5.0 - mid[0], 5.0 - mid[2]], 7.5);
+                    v.eye = [x, ground(mid) + 0.5, z];
+                } else {
+                    v.eye = behind(kept, 4.0);
+                    v.target = [own[0], ground(own) + 0.5, own[2]];
+                }
+                k.x7cf = 0;
+                high(far) < 1.5
+            }
+        }
+        4 | 0xB => {
+            if enters {
+                match k.x788 {
+                    1 => {
+                        (k.x7ce, k.x7cf, k.cur.roll) = (1, 1, 0.0);
+                        (k.xe0, k.xe4, k.xe8, k.xf0, k.xf4, k.xf8, k.x110, k.x114) = (0.0, 0.0, 0.0, 4.0, 0.0, 4.0, 0.0, 0.0);
+                    }
+                    2 => {
+                        (k.x7ca, k.x7c9, k.x7ce) = (0, 0, 0);
+                        let v = &mut k.cur;
+                        (v.fov, v.pitch, v.yaw, v.dist, v.roll) = (WIDE, 0x31C7, -0x38E4, 3.5, 0.0);
+                    }
+                    n => {
+                        (k.x7c9, k.x7ca, k.x7ce, k.keep.roll) = (1, 1, 0, 0.0);
+                        let v = &mut k.cur;
+                        (v.fov, v.roll) = (WIDE, 0.0);
+                        if view == 0xB {
+                            v.target = [land[0], ground(land) + 0.2, land[2]];
+                            v.eye = behind(kept, 4.0);
+                        } else if n == 0 {
+                            let d = super::chains::resize([land[0] - far[0], 0.0, land[2] - far[2], 1.0], 10.0);
+                            let (x, z) = (land[0] + d[0] * 0.66, land[2] + d[2] * 0.66);
+                            let floor = g.height(x, z);
+                            v.eye = [x, floor + 0.2, z];
+                            v.target = [far[0] - d[0] * 0.33, (far[1] - floor) * 0.66 + floor, far[2] - d[2] * 0.33];
+                        } else {
+                            let [x, z] = along(own, [own[0] - far[0], own[2] - far[2]], 10.0);
+                            v.eye = [x, g.height(x, z) + 0.2, z];
+                            v.target = far;
+                        }
+                    }
+                }
+                k.x78a = k.x788;
+            }
+            let mut over = false;
+            match k.x788 {
+                0 => {
+                    if view == 0xB {
+                        k.cur.eye = behind(kept, 4.0);
+                    }
+                    k.x7cf = 1;
+                }
+                1 if view == 4 => {
+                    k.want.target = [mid[0], far[1], mid[2]];
+                    k.cur.target[1] = far[1];
+                    let n = super::chains::resize([mid[0], 0.0, mid[2], 1.0], 8.0);
+                    let (x, z) = (mid[0] - n[0], mid[2] - n[2]);
+                    k.cur.eye = [x, g.height(x, z) + 0.2, z];
+                    k.want.eye = k.cur.eye;
+                }
+                1 => {
+                    k.cur.target = [land[0], ground(land) + 0.2, land[2]];
+                    k.cur.eye = [far[0] + 1.0, far[1] + 6.0, far[2]];
+                }
+                2 => {
+                    k.cur.target = own;
+                    k.cur.yaw -= 0x5B;
+                    if high(own) < 3.0 {
+                        k.x788 = 3;
+                    }
+                }
+                _ if view == 0xB => k.cur.eye = behind(kept, 4.0),
+                _ => {
+                    over = high(far) < 4.0;
+                    if over {
+                        k.x7cf = 1;
+                    }
+                }
+            }
+            over || mid[1] - ground(far) < 2.0
+        }
+        5 => {
+            let a = f.fall_yaw + 0xC000;
+            k.want.target = far;
+            k.cur.target[1] = far[1];
+            let r = high(far) * 0.75 + 3.0;
+            let (x, z) = (far[0] + r * cos16(a), far[2] - r * sin16(a));
+            k.cur.eye = [x, g.height(x, z) + 1.25, z];
+            k.want.eye = k.cur.eye;
+            high(far) < 2.0
+        }
+        0xA => {
+            k.cur.eye = behind(kept, 3.0);
+            k.cur.target = [own[0], ground(own) + 0.5, own[2]];
+            high(far) < 2.0
+        }
+        0xC => {
+            let floor = ground(mid);
+            let y = (mid[1] - 1.0) * 0.5 + 1.0;
+            k.want.target = [mid[0], if y < floor + 0.95 { floor + 0.95 } else { y }, mid[2]];
+            let a = 0x1555 - f.fall_yaw * 0x48;
+            let h = high(far);
+            let r = if h < 1.5 { 1.5 } else { h } * 0.5 + 4.0;
+            k.want.eye = [mid[0] + r * cos16(a), ground(k.cur.eye) + 0.3, mid[2] - r * sin16(a)];
+            f.fall_yaw += 1;
+            if first {
+                (k.want.roll, k.want.fov) = (k.cur.roll, k.cur.fov);
+            }
+            false
+        }
+        0xE => {
+            if high(far) < 1.0 {
+                k.x7cf = 0;
+                return true;
+            }
+            match k.x788 {
+                0 | 8 => {
+                    let x = land[0] - 5.0;
+                    k.want.eye = [x, g.height(x, land[2]) + 1.0, land[2]];
+                    k.want.roll = 0.0;
+                }
+                1 => {
+                    let y = ground(mid) + 2.0;
+                    k.want.target = [mid[0], y, mid[2]];
+                    k.want.eye = [mid[0] - 3.0, y + 3.0, mid[2] + 3.0];
+                    k.x7cf = 1;
+                }
+                9 => {
+                    let y = ground(mid) + 1.0;
+                    k.want.target = [mid[0], y, mid[2]];
+                    let n = super::chains::resize([mid[0] - 8.75, 0.0, mid[2] + 3.0, 1.0], 5.0);
+                    k.want.eye = [mid[0] - n[0], y + 2.5, mid[2] - n[2]];
+                    k.x7cf = 1;
+                }
+                _ => {}
+            }
+            if matches!(k.x788, 0 | 8) {
+                k.want.target = [far[0], far[1], if 2.5 < far[2] { 2.5 } else { far[2] }];
+                if high(far) < 8.0 {
+                    k.x788 += 1;
+                }
+            }
+            false
+        }
+        0x10 => {
+            let low = if high(b) < high(a) { high(b) } else { high(a) };
+            if f.replay.f3fe != 0 && low < 4.0 {
+                return true;
+            }
+            if enters {
+                f.fall_yaw = 0;
+                let v = &mut k.cur;
+                match k.x788 {
+                    0 => {
+                        v.eye = [land[0], ground(land) + 0.2, land[2]];
+                        let w = near(g, land[0], land[2]);
+                        if w.dist <= 0.0 {
+                            v.eye[0] += sin16(w.angle as i32) * (-w.dist + 0.5);
+                            v.eye[2] += cos16(w.angle as i32) * (-w.dist + 0.5);
+                        }
+                        v.target = [far[0] + cos16(ahead) * 3.25, far[1], far[2] - sin16(ahead) * 3.25];
+                        let sign = if 0.0 < v.eye[0] { 1.0 } else { -1.0 };
+                        v.roll = sign * 15.0 * PI / 180.0;
+                        k.keep.roll = sign * -0.3 * PI / 180.0;
+                        v.fov = WIDE;
+                    }
+                    1 => {
+                        v.target = [own[0] - cos16(ahead) * 2.08, 1.75, own[2] + sin16(ahead) * 2.08];
+                        let a = ahead + if 0.0 < v.target[0] { 0xAAA } else { -0xAAA };
+                        v.eye = [v.target[0] + cos16(a) * 8.5, 1.75, v.target[2] - sin16(a) * 8.5];
+                        (v.roll, v.fov) = (0.0, 35.5 * PI / 180.0);
+                        k.x7cf = 0;
+                    }
+                    2 => {
+                        v.eye = [land[0], ground(land) + 8.07, land[2]];
+                        v.target = far;
+                        (v.roll, v.fov) = (0.0, WIDE);
+                        k.x7cf = 1;
+                    }
+                    _ => {}
+                }
+                k.x78a = k.x788;
+            }
+            let mut over = false;
+            match k.x788 {
+                0 => {
+                    k.cur.roll = (k.cur.roll + k.keep.roll).clamp(-0.34906587, 0.34906587);
+                    if own[1] < 3.5 {
+                        k.x788 = 1;
+                    }
+                }
+                1 if f.fall_yaw > 32 && f.sides[p ^ 1].health != 0 => k.x788 = if far[1] < 12.5 { 3 } else { 2 },
+                2 if far[1] < 3.5 => k.x788 = 3,
+                3 => over = true,
+                _ => {}
+            }
+            f.fall_yaw += 1;
+            over
+        }
+        _ => true,
+    }
+}
+
 /// 0x213308 (mode 6, a fall to the lower floor): on its start (+0x7CC) the side falling (+0x786: +0x4C of side 0 / 1,
-/// else 2), +0x788 0, +0x78A -1, a random number (0x2B45F0; with [64E4E0] 0 the side's record instead) and the
-/// stage's view (0x612A50: stage 19's 0xD, none -1); then that view (0x612AF0), else mode 1 asked for; in the replay
-/// mode 8 when mode 1 is next (0x21DE70). Stage 19's view (0x217150): on its start a cut to the fight's view
-/// (0x220560), the side flipped (+0x7DB) when its eye (+0x38) is in a wall (0x305E90); then mode 1 asked for.
-/// Stages 5 and 21 also have dedicated views. Remaining views fall back to mode 1.
+/// else 2), +0x788 0, +0x78A -1 and the stage's view (0x612A50, -1 none; two on stages 3, 16, 20, 21, 26 and 35:
+/// `second_view`); then that view (0x612AF0), else mode 1 asked for; in the replay mode 8 when mode 1 is next
+/// (0x21DE70). View 0xD / 0xF (0x217150, stages 19 and 40): on its start a cut to the fight's view (0x220560), the side
+/// flipped (+0x7DB) when its eye (+0x38) is in a wall (0x305E90); then mode 1 asked for.
 fn fall_mode(f: &mut Fight, c: &Common, g: &Ground) {
     if f.cam.x7cc != 0 {
         let k = &mut f.cam;
@@ -3333,17 +3710,35 @@ fn fall_mode(f: &mut Fight, c: &Common, g: &Ground) {
             k.x786 = i16::from(record.head[6] as i8);
         }
         (k.x788, k.x78a) = (0, -1);
-        if f.e4e0 != 0 {
+        let second = second_view(f);
+        if f.e2e0 == 42 {
             f.rand();
         }
-        f.cam.x784 = match f.e2e0 {
-            5 => 6,
-            13 if f.e34e == 1 => 0,
-            19 => 0xD,
-            21 if f.e313 == 1 => 8,
-            21 if f.e313 == 2 => 2,
+        f.cam.x784 = match (f.e2e0, second) {
+            (3, true) => 9,
+            (3, false) => 3,
+            (5, _) => 6,
+            (11, _) => 1,
+            (13, _) if f.e34e == 1 => 0,
+            (16 | 26 | 35, true) => 0xB,
+            (16 | 26 | 35, false) => 4,
+            (19, _) => 0xD,
+            (20, true) => 0xA,
+            (20, false) => 5,
+            (21, true) => 8,
+            (21, false) => 2,
+            (30, _) => 0xC,
+            (33, _) => 0xE,
+            (40, _) => 0xF,
+            (42, _) => 0x10,
             _ => -1,
         };
+    }
+    if f.cam.x784 == 9 && !open_side(f.cam.fin.eye) {
+        (f.cam.x784, f.cam.x7cc) = (3, 1);
+    }
+    if matches!(f.cam.x784, 1 | 3..=5 | 9..=0xC | 0xE | 0x10) && !fall_view(f, g) {
+        return;
     }
     if f.cam.x784 == 0 {
         lower_hall_camera(f, g);
@@ -3430,7 +3825,7 @@ fn fall_mode(f: &mut Fight, c: &Common, g: &Ground) {
             return;
         }
     }
-    if f.cam.x784 == 0xD && f.cam.x7cc != 0 {
+    if matches!(f.cam.x784, 0xD | 0xF) && f.cam.x7cc != 0 {
         f.cam.x7cf = 1;
         fight_mode(f, c, g);
         let k = &mut f.cam;
@@ -3889,12 +4284,29 @@ fn shake(k: &mut Camera, c: &Common) {
     }
 }
 
-/// 0x21ADF0 / 0x21B040's wall check (+0x7B1): whether a wall (0x306EC0) stands between the final target and eye.
-fn walled(k: &Camera, g: &Ground) -> bool {
-    let (e, t) = (k.fin.eye, k.fin.target);
-    let (dx, dz) = (e[0] - t[0], e[2] - t[2]);
-    let d = madd(dx * dx, dz, dz).sqrt();
-    g.wall(t[0], t[2]).kind >= 9 || g.first_hit(t[0], t[2], atan2(dx, dz).into(), 1).1 < d
+/// The wall parts 0x21ADF0 and 0x21B040 share: an eye behind a wall (0x306EC0) put on it (+0x7B1), a target on a wall
+/// put off it (+0x7B3).
+fn unwall(k: &mut Camera, g: &Ground) {
+    if k.x7b1 != 0 {
+        let (e, t) = (k.fin.eye, k.fin.target);
+        let (dx, dz) = (e[0] - t[0], e[2] - t[2]);
+        let way = atan2(dx, dz);
+        if !wall(g.wall(t[0], t[2]).kind) {
+            let (kind, d) = g.first_hit(t[0], t[2], way.into(), 1);
+            if d < madd(dx * dx, dz, dz).sqrt() && wall(kind) {
+                k.fin.eye[0] = t[0] + d * sin16(way.into());
+                k.fin.eye[2] = t[2] + d * cos16(way.into());
+            }
+        }
+    }
+    if k.x7b3 != 0 {
+        let w = g.wall(k.fin.target[0], k.fin.target[2]);
+        if w.kind >= 8 {
+            let a = w.angle as i32 + 0x4000;
+            k.fin.target[0] += w.dist * cos16(a);
+            k.fin.target[2] -= w.dist * sin16(a);
+        }
+    }
 }
 
 /// 0x21B040 (with 0x21ADF0 before it): the shake added to the final view, its walls checked and its eye kept above the
@@ -3905,8 +4317,7 @@ fn floors(f: &mut Fight, c: &Common, g: &Ground) {
         let y = g.height(k.fin.eye[0], k.fin.eye[2]) + 0.3;
         k.fin.eye[1] = if y < k.fin.eye[1] { k.fin.eye[1] } else { y };
     }
-    // shortcut: an eye a wall hides (+0x7B1, 0x21AED8 / 0x21AF34: put before it) and +0x7B3 are not ported
-    let _ = k.x7b1 != 0 && walled(k, g);
+    unwall(k, g);
     let mut a = 0.0f32;
     if k.shake != 0 {
         a = (c.camera.u32(k.shake) as i32 as f32) / 10000.0;
@@ -3930,8 +4341,10 @@ fn floors(f: &mut Fight, c: &Common, g: &Ground) {
     k.fin.target[1] += oy;
     k.fin.eye[2] += oz;
     k.fin.target[2] += oz;
-    // shortcut: modes 0xB..0xD (0x21B174), the wall (0x21B24C / 0x21B2AC) and +0x7B3 are not ported
-    let _ = k.x7b1 != 0 && walled(k, g);
+    if matches!(k.x7cb, 0xB..=0xD) && f.e2e0 == 0x13 && f.e32d == 0 {
+        k.fin.eye[1] = if 4.0 < k.fin.eye[1] { k.fin.eye[1] } else { 4.0 };
+    }
+    unwall(k, g);
     if k.x7b2 != 0 {
         let y = floor(f.e2e0, g, k.fin.eye[0], k.fin.eye[2]) + 0.3;
         k.fin.eye[1] = if y < k.fin.eye[1] { k.fin.eye[1] } else { y };

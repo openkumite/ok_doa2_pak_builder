@@ -226,7 +226,8 @@ pub struct Bout {
     faces: [(doa2::face::Targets, Vec<usize>); 2],
     faces_shown: [Option<([[f32; 24]; 2], [doa2::face::Hand; 2], f32)>; 2],
     scenery: crate::front::Scenery,
-    lower_hall: Option<crate::front::Scenery>,
+    /// The stage below, and whether the fight is there ([64E34E]).
+    lower: Option<crate::front::Scenery>,
     /// stage 9's clock [6530E8] before the frame (crate::rules::stage::Nine::of)
     clock: i32,
     /// stage 9's intro tables (its data file's; None: drawn without the intro)
@@ -285,9 +286,9 @@ impl Bout {
         let index = json("stage_data/index.json")?;
         let st = &index[stage.as_str()];
         let data = kumite_fs::read(&root.join("stage_data").join(st["file"].as_str().with_context(|| format!("stage_data: no {stage}"))?))?;
-        let mut grounds: Vec<Ground> = st["ground"].as_array().into_iter().flatten().filter_map(|g| Ground::new(g, &data)).collect();
-        anyhow::ensure!(!grounds.is_empty(), "stage_data: {stage} has no ground");
         let number: u8 = stage.trim_start_matches("stage").parse().with_context(|| format!("{stage}: not a stage number"))?;
+        let mut grounds: Vec<Ground> = st["ground"].as_array().into_iter().flatten().filter_map(|g| Ground::new(g, &data)).map(|g| g.as_loaded(number)).collect();
+        anyhow::ensure!(!grounds.is_empty(), "stage_data: {stage} has no ground");
         let folder = |k: usize| ch.folders.get(pick.fighter[k]).and_then(|f| f.get(usize::from(pick.costume[k]))).cloned().unwrap_or_default();
         let ids = [folder(0), folder(1)];
         let setup = doa2::setup(root, [&ids[0], &ids[1]], stage)?;
@@ -303,16 +304,18 @@ impl Bout {
         let scenery = crate::front::stage(r, &Stage::load(&setup.stage)?, &doa2::stage::walls(&st["walls"]), number);
         // The lower arena isn't a separate VERSUS choice. Older packs
         // without a complete second map still support the upper floor.
-        let lower_hall = if number == 12 && grounds.len() == 4 {
-            let lower = &index["stage13"];
+        let under = doa2::other_stage(number);
+        let lower = if under != number && grounds.len() == 4 {
+            let name = format!("stage{under:02}");
+            let lower = &index[&name];
             let load = || -> Option<_> {
                 let map = kumite_fs::read(&root.join("stage_data").join(lower["file"].as_str()?)).ok()?;
-                let tiers: Vec<_> = lower["ground"].as_array()?.iter().map(|g| Ground::new(g, &map)).collect::<Option<_>>()?;
+                let tiers: Vec<_> = lower["ground"].as_array()?.iter().map(|g| Some(Ground::new(g, &map)?.as_loaded(under))).collect::<Option<_>>()?;
                 if tiers.len() != 4 {
                     return None;
                 }
-                let stage = Stage::load(&root.join("models/stage/stage13.glb")).ok()?;
-                Some((tiers, crate::front::stage(r, &stage, &doa2::stage::walls(&lower["walls"]), 13)))
+                let stage = Stage::load(&root.join(format!("models/stage/{name}.glb"))).ok()?;
+                Some((tiers, crate::front::stage(r, &stage, &doa2::stage::walls(&lower["walls"]), under)))
             };
             load().map(|(tiers, stage)| {
                 grounds.extend(tiers);
@@ -344,7 +347,7 @@ impl Bout {
             faces,
             faces_shown: [None; 2],
             scenery,
-            lower_hall,
+            lower,
             clock,
             intro: if number == 9 { doa2::stage::Intro::new(&data) } else { None },
             drawn: 0,
@@ -566,7 +569,7 @@ impl Bout {
             _ => {}
         }
         let (stage, n) = (self.f.e2e0, self.drawn.wrapping_sub(1));
-        let scenery = if stage == 13 { self.lower_hall.as_mut().unwrap_or(&mut self.scenery) } else { &mut self.scenery };
+        let scenery = if self.f.e34e == 1 { self.lower.as_mut().unwrap_or(&mut self.scenery) } else { &mut self.scenery };
         if stage == 13 {
             scenery.place(r, &doa2::stage::thirteen(cam.e480));
         }

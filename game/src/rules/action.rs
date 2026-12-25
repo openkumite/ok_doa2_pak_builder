@@ -50,7 +50,7 @@ pub fn frame(f: &mut Fight, d: [&Fighter; 2], c: &Common, g: &Ground) {
         }
         match s.state {
             0 => a.neutral(p),
-            1 | 2 => a.stepping(p),
+            1 | 2 => a.stepping(p, g),
             3 => a.moving(p),
             8 | 9 => a.hit(p),
             12 => a.down(p),
@@ -656,7 +656,7 @@ impl Ac<'_> {
     }
 
     /// 0x2C9700 (states 1 / 2: steps, dashes).
-    fn stepping(&mut self, p: usize) {
+    fn stepping(&mut self, p: usize, g: &Ground) {
         let s = self.s(p);
         if s.b3b == 1 {
             return self.move_end(p);
@@ -712,9 +712,8 @@ impl Ac<'_> {
                 }
                 return;
             }
-            // shortcut: Ryu's 0xEE / 0x12A run 0x2BBB18 (not ported); port with it
             if s.chr == 4 && (s.next == 0xEE || s.next == 0x12A) {
-                return;
+                return self.off_the_wall(p, g);
             }
             if u32::from(s.next).wrapping_sub(0x9A) < 6 {
                 return;
@@ -724,7 +723,36 @@ impl Ac<'_> {
         if s.next.wrapping_sub(0x15) < 0x1B || s.next.wrapping_sub(0x6C) < 6 {
             self.set_action(s.next, p, 0);
         }
-        // shortcut: else 0x2BBB18 (not ported); port with it
+        self.off_the_wall(p, g);
+    }
+
+    /// 0x2BBB18: Ryu's moves off a wall (0xEE against it, 0x12A from it) begin at +0x3B 2 with a stage object (1.2 before
+    /// him, 1.6 on stages 1, 15, 34) or a wall that holds (0x2BBDC0, 1.2) at his back's way (+0x1C - 0x4000); 0xEE turns
+    /// him to it (+0x14); [64FB68] 3.
+    fn off_the_wall(&mut self, p: usize, g: &Ground) {
+        let s = self.s(p);
+        if s.b3b != 2 || s.chr != 4 || !matches!(s.next, 0xEE | 0x12A) {
+            return;
+        }
+        let against = s.next == 0xEE;
+        let (way, x, z) = (s.b1c.wrapping_add(0xC000), s.pos[0], s.pos[2]);
+        let reach = if matches!(self.f.e2e0, 1 | 15 | 34) { 1.2 + (0.6 - 0.2) } else { 1.2 };
+        let turn = if let Some((i, _)) = walls::post_ray(self.f.e2e0, self.f.e32d, x, z, reach, way, if against { 0x2AAA } else { 0x1555 }) {
+            let at = walls::post_place(self.f.e2e0, self.f.e32d, i);
+            u32::from(atan2(-(at[2] - z), at[0] - x)).wrapping_sub(0x8000) & 0xFFFF
+        } else {
+            let q = if against { (1.2, 0x2AAA, 0x4000) } else { (1.2, 0x1555, 0x2AAA) };
+            match g.ray_to(q, x, z, way, 3, |k| self.breaks(k)) {
+                Some((w, _)) if matches!(w.kind, 0xA..=0xD | 0x10 | 0x11 | 0x14 | 0x15 | 0x18) => w.angle.wrapping_add(0x4000) & 0xFFFF,
+                _ => return,
+            }
+        };
+        let m = self.me(p);
+        if against {
+            m.b14 = turn;
+        }
+        m.fb68 = 3;
+        self.set_action(s.next, p, 3);
     }
 
     /// 0x2C9AF0 (state 3: a move): +0x3B 1 ends it, 2 takes the next action at once.

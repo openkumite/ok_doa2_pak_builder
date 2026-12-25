@@ -287,8 +287,8 @@ fn same(f: &mut Fight, mut on: bool) -> bool {
         if b.head[0] != a.head[0] || b.head[2] != a.head[2] {
             on = false;
         }
-        if matches!(f.e2e0, 12 | 13) && f.e34e != a.head[0] {
-            f.e2e0 = if a.head[0] == 0 { 12 } else { 13 };
+        if f.e34e != a.head[0] {
+            f.e2e0 = doa2::other_stage(f.e2e0);
         }
         (f.e34e, f.e313, f.e312) = (a.head[0], a.head[2], a.head[1]);
     }

@@ -38,10 +38,11 @@ fn setup(root: &std::path::Path, ram: &fields::Ram) -> ([Fighter; 2], Common, Ve
     let data = std::fs::read(root.join("stage_data").join(st["file"].as_str().unwrap())).unwrap();
     // all its tiers: doa2_pak::rules::frame takes the one [64E313] picks
     let mut g: Vec<_> = st["ground"].as_array().unwrap().iter().map(|g| doa2::ground::Ground::new(g, &data).unwrap()).collect();
-    if ram.u8(0x64E2E0) == 12 && ram.u8(0x64E34E) == 0 {
-        let lower = &stages["stage13"];
+    let under = doa2::other_stage(ram.u8(0x64E2E0));
+    if under != ram.u8(0x64E2E0) && ram.u8(0x64E34E) == 0 {
+        let lower = &stages[format!("stage{under:02}")];
         let data = std::fs::read(root.join("stage_data").join(lower["file"].as_str().unwrap())).unwrap();
-        g.extend(lower["ground"].as_array().unwrap().iter().map(|g| doa2::ground::Ground::new(g, &data).unwrap()));
+        g.extend(lower["ground"].as_array().unwrap().iter().map(|g| doa2::ground::Ground::new(g, &data).unwrap().as_loaded(under)));
     }
     let code = d.each_ref().map(|d| d.look_code.len() as u32);
     (d, c, g, code)
@@ -59,6 +60,8 @@ fn hash(f: &doa2::commands::Fight) -> String {
     let f = doa2::commands::Fight { msgs: Default::default(), ..f.clone() };
     let text = format!("{f:#?}");
     let text = text.split_once("\n    faces: ").map_or(text.clone(), |(t, _)| format!("{t}\n}}"));
+    // (face_14 came after the fixtures)
+    let text = text.split_inclusive('\n').filter(|l| !l.trim_start().starts_with("face_14: ")).collect::<String>();
     let h = text.bytes().fold(0xCBF2_9CE4_8422_2325u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01B3));
     format!("{h:016x}")
 }
@@ -268,7 +271,11 @@ fn our_frames_are_the_games() {
                     .zip(&want.replay.ring.0)
                     .position(|(a, b)| format!("{a:?}") != format!("{b:?}"))
                     .map(|i| format!("\nring {i}:\n{}", diff(&format!("{:#?}", ours.replay.ring.0[i]), &format!("{:#?}", want.replay.ring.0[i]))));
-                panic!("frame {k} (step {}): {}{}", u["step"], diff(&format!("{ours:#?}"), &format!("{want:#?}")), ring.unwrap_or_default());
+                let what = format!("frame {k} (step {}): {}{}", u["step"], diff(&format!("{ours:#?}"), &format!("{want:#?}")), ring.unwrap_or_default());
+                // DOA2_ALL: every frame that differs, each from the game's own frame before it
+                assert!(std::env::var_os("DOA2_ALL").is_some(), "{what}");
+                eprintln!("{what}");
+                f = want.clone();
             }
             if writing_fixture {
                 fixture.0.push(p);
