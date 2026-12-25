@@ -10,7 +10,8 @@ const LOGIC: &[u8] = include_bytes!("../logic/doa2.wasm");
 pub const GAME: Game = Game {
     id: "doa2",
     name: "Dead or Alive 2 Hardcore",
-    version: "1.0",
+    // (the builder's: OpenKumite offers a pak its new logic only when they differ)
+    version: env!("CARGO_PKG_VERSION"),
     data: 0,
     stage: Some("ALPHA"),
     inputs: &[Input {
