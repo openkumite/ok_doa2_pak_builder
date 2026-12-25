@@ -226,6 +226,8 @@ fn our_frames_are_the_games() {
             }
             // (the water's rings and splashes as drawn: stage_38_water_draws_as_the_game checks them)
             x.water = Default::default();
+            // (what is heard: no field of the game's)
+            (x.heard, x.wind) = Default::default();
         };
         assert!(
             !writing_fixture
@@ -245,6 +247,7 @@ fn our_frames_are_the_games() {
             k += 1;
             let p = pads(&ram);
             step_hud(&mut f, &s, p, Some(&mut hud));
+            let wind = f.wind;
             if j == 0 {
                 // a later file's first unit is whole (its zeros left out)
                 ram = fields::Ram(Default::default());
@@ -276,6 +279,7 @@ fn our_frames_are_the_games() {
                 assert!(std::env::var_os("DOA2_ALL").is_some(), "{what}");
                 eprintln!("{what}");
                 f = want.clone();
+                f.wind = wind;
             }
             if writing_fixture {
                 fixture.0.push(p);

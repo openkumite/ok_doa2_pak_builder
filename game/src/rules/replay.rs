@@ -2,10 +2,9 @@
 //! 0x190 i in the modes 2..4 / 0xE), the motion task's end 0x29A948 records both players into the frame's (0x29BDE0),
 //! and while [64E4E1] is 3 (scene 3, 0x2687B8) the prep times the playback (0x29B638) and the motion task plays the
 //! records back in place of the motions (0x29C128), blending two records by the replay time's fraction.
-//! The camera (crate::rules::camera) and stage 9's clock add their parts of the records. shortcut: the sounds a record holds
-//! (+0x80.., +0x8C / +0x8E, +0x94) are not recorded: the sound phase adds them.
+//! The camera (crate::rules::camera) and stage 9's clock add their parts of the records.
 
-use super::commands::Fight;
+use super::commands::{Fight, Heard};
 use crate::rules as doa2;
 
 /// The ring's records (0x100000 + 0x190 i). The fixtures' hash leaves it out (their first RAM does not hold it);
@@ -29,7 +28,7 @@ impl std::fmt::Debug for Ring {
 /// players' +0x61, +0xF [64E343], +6..+0xE the camera's (crate::rules::camera); per player its part; +0x30 stage 9's
 /// clock [6530E8] (0x328504), +0x32 its lamps' flash [6530F2], +0x49 / +0x4A the lamp it hit and the side that did (+ 1;
 /// 0 none); +0x38 / +0x39 stage 37's blast and the place it faces (0x35F250); on stage 19 +0x30 its breaking's frames
-/// left (on stage 21 +0x34 its dusk's frames, kept in `stage`), +0x32.. its fences' record bytes, +0x4A [64E32D] and the falls, +0x4B the side breaking + 1 (0x335378).
+/// left (on stage 20 +0x48 the side that set the blast off + 1; on stage 21 +0x34 its dusk's frames, kept in `stage`), +0x32.. its fences' record bytes, +0x4A [64E32D] and the falls, +0x4B the side breaking + 1 (0x335378).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Rec {
     pub head: [u8; 16],
@@ -39,6 +38,7 @@ pub struct Rec {
     pub lamp: [u8; 2],
     pub fire: [u8; 2],
     pub fence: [u8; 26],
+    pub blast: u8,
 }
 
 /// A player's part of a record: at +0x1C + 16p +0x4C, +0x40, +0x63 and +0x20 != 0; at +0x50 + 0xA0p the position
@@ -69,6 +69,9 @@ pub struct Part {
     pub fcb0: u8,
     pub x8e: u16,
     pub x8c: u16,
+    /// +0x80 the sounds asked for (0xFFFF: none), +0x94 1 the voice cut
+    pub sounds: [u16; 4],
+    pub cut: bool,
 }
 
 /// The replay's globals: the ring; [64F402] the newest record, [64F404] its copy, [64F406] the oldest, [64F408] /
@@ -157,7 +160,7 @@ pub fn prep(f: &mut Fight) {
 }
 
 /// 0x29B8F8: the playback starts after the newest record (out of scene 3 / [64E4DF] 3: one on).
-/// Per player 0x29B998: its effect stopped (the sounds and chains are not kept here).
+/// Per player 0x29B998: its voice and effect stopped (the chains are not kept here).
 fn start(f: &mut Fight) {
     for p in 0..2 {
         // 0x29B9C4: reset Tengu's wing controller before the replay applies
@@ -169,6 +172,7 @@ fn start(f: &mut Fight) {
                 (*mode, *speed) = (0, 20);
             }
         }
+        f.heard.push(Heard::Cut(p));
         doa2::face::stop(f, p);
     }
     let r = &mut f.replay;
@@ -261,8 +265,11 @@ fn timing(f: &mut Fight) {
             r.f3fd = 1;
         }
     } else if r.time < r.time_was {
-        // shortcut: 0x29BB60 (the sounds stopped going back) is not ported
-        let _ = back_was;
+        // 0x29BB60: going back, the voices stop
+        if back_was == 0 {
+            f.heard.extend([0, 1].map(Heard::Cut));
+        }
+        let r = &mut f.replay;
         r.f3fe = 1;
     }
     if !same(f, moved) {
@@ -344,6 +351,8 @@ pub fn record(f: &mut Fight, p: usize) {
             (s, _) => s | 0x2000,
         },
         x8c: if sc.s20 != 0xFFFF { sc.s22 } else { effect_kept(f, p) },
+        sounds: sc.sounds.map(|v| v as u16),
+        cut: sc.s4 != 0,
     };
     if let Some(rec) = f.replay.ring.0.get_mut(i) {
         rec.sides[p] = part;
@@ -355,7 +364,7 @@ pub fn record(f: &mut Fight, p: usize) {
 /// the scale, the rise, the limbs' IK ends, the pose's limbs (turned by the yaw's change 0x298B00 / 0x298D00) and
 /// rotations A and C, the look's angles (0x29C7E0), [64E440], +0x3A, [64F118], [64FCB0], the voice [64F310] (asked
 /// again 0x23B090 when it changes or all again), the hands' poses [64F300] (asked 0x23B738 likewise).
-/// shortcut: the sounds (0x2B0F28 / 0x2B0A88 / 0x21DF90) and the effects' +1 (the character) are not ported.
+/// shortcut: 0x21DF90 (the pad's rumble) and the effects' +1 (the character) are not ported.
 pub fn play(f: &mut Fight, p: usize) {
     let r = &f.replay;
     let (Some(a), Some(b)) = (r.slot(3, f.e2e2, r.cur), r.slot(3, f.e2e2, r.next)) else { return };
@@ -407,6 +416,15 @@ pub fn play(f: &mut Fight, p: usize) {
         if s.sc.f300[k] != a.f300[k] || again != 0 {
             s.sc.f300[k] = a.f300[k];
             doa2::face::hand_ask(f, p, k as i16, a.f300[k].into(), frames);
+        }
+    }
+    // 0x29C5F8: the record's sounds (none with [64E4DF] 3)
+    if whole != 0 && f.e4df != 3 {
+        if a.cut {
+            f.heard.push(Heard::Cut(p));
+        }
+        if f.ef5c == 0 {
+            f.heard.extend(a.sounds.iter().filter(|&&id| id != 0xFFFF).map(|&id| Heard::Fighter(p, id)));
         }
     }
     // 0x29C740: op 0x53's pair again (0x231A70)

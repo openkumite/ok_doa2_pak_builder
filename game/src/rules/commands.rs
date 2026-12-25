@@ -486,6 +486,16 @@ pub struct Was {
     pub b64: u8,
 }
 
+/// A sound asked for: a stage's or a blast's (0x2B0928), a fighter's (0x2B0A88), a fighter's voice cut (0x2B0F28), the
+/// stage's sounds cut (0x2B1028 with 6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Heard {
+    Stage(u16),
+    Fighter(usize, u16),
+    Cut(usize),
+    StageCut,
+}
+
 /// The fight the input code sees: both sides, the mode [64E54D] and globals [64DNNN] (`cNNN`, `dNNN`, `eNNN`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Fight {
@@ -751,6 +761,10 @@ pub struct Fight {
     pub cage: Option<doa2::stage::Cage>,
     /// Mode 6 (+0x78C), bearing in view 6 or elapsed frames in view 2.
     pub fall_yaw: i32,
+    /// What this frame asks to be heard beside the moves' own sounds (`script::Script::sounds`).
+    pub heard: Vec<Heard>,
+    /// [5F7B4A] once stage 38's wind blows
+    pub wind: bool,
     /// [64E342] while a stage blast interrupts the KO.
     pub skip_replay: bool,
     /// Stage 5, lower level's 14 effect clocks at 0x67B7D0, stride 0x54.

@@ -213,7 +213,7 @@ fn script_set(f: &mut Fight, d: [&Fighter; 2], c: &Common, p: usize) {
     (s.sc.f340, s.sc.f0d8) = (0, 0);
     // 0x28EF58: a reaction stops the player's sounds
     if (e4e2 == 0 || usize::from(e4e4) != p ^ 1) && ((8..=0xB).contains(&s.state) || s.state == 0xF) {
-        // shortcut: 0x2B0F28 stops the sound engine's voices; the sound phase adds it
+        // (s4: 0x2B0F28, the voice cut)
         (s.sc.s4, s.sc.e590, s.sc.f0f8) = (1, 0, 0);
     }
     clear(f, p);
