@@ -11,6 +11,7 @@ use super::vmath::{atan2, cos16, sin16};
 use crate::rules as doa2;
 
 pub mod crossover;
+pub mod floors;
 mod hits;
 mod push;
 mod walls;
@@ -2063,17 +2064,21 @@ impl Ac<'_> {
             }
         }
     }
-    /// 0x2B46D8: the extra damage by the round rule [64E2E0 + [64E34E]] (jump table 0x6342A0).
     fn throw_bonus(&self) -> u16 {
-        match self.f.e2e0 {
-            3 => 0x32,
-            13 | 16 | 26 | 33 | 35 => 0x28,
-            11 | 20 | 42 => 0x1E,
-            19 | 40 => 0xA,
-            30 => 0x3C,
-            21 if (2..=3).contains(&self.f.e32d) => 0x28,
-            _ => 0x14,
-        }
+        fall_damage(self.f.e2e0, self.f.e32d)
+    }
+}
+
+/// 0x2B46D8: the extra damage by the round rule [64E2E0 + [64E34E]] (jump table 0x6342A0).
+fn fall_damage(stage: u8, area: u8) -> u16 {
+    match stage {
+        3 => 0x32,
+        13 | 16 | 26 | 33 | 35 => 0x28,
+        11 | 20 | 42 => 0x1E,
+        19 | 40 => 0xA,
+        30 => 0x3C,
+        21 if (2..=3).contains(&area) => 0x28,
+        _ => 0x14,
     }
 }
 

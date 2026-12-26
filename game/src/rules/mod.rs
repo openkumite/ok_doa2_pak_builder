@@ -56,8 +56,12 @@ pub fn other_stage(stage: u8) -> u8 {
 
 /// The stage's ground for [64E313]: its four, then the stage below's four ([64E34E] 1).
 pub fn ground_index(f: &commands::Fight, tiers: &[ground::Ground]) -> usize {
-    let i = if f.e34e == 1 { 4 + usize::from(f.e313 & 3) } else { usize::from(f.e313) };
-    if i < tiers.len() {
+    ground_at(f.e34e, f.e313, tiers.len())
+}
+/// The same by [64E34E] and [64E313] of `n`.
+fn ground_at(below: u8, variant: u8, n: usize) -> usize {
+    let i = if below == 1 { 4 + usize::from(variant & 3) } else { usize::from(variant) };
+    if i < n {
         i
     } else {
         0
