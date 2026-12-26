@@ -23,7 +23,7 @@ const WALL_THROW_ROWS: [(u8, [u16; 4], u8); 7] = [
 
 /// 0x5A7570: per stage that has a fall to a lower floor its kind (0 / 1; 2: a ground variant of its own) and the first
 /// of its rows in 0x5A7360.. (one per ground variant [64E313]), with the drop (+8) 0x2B6B20 reads.
-const FALL_STAGES: [(u8, i8, usize, f32); 23] = [
+pub(super) const FALL_STAGES: [(u8, i8, usize, f32); 23] = [
     (0, 0, 2, -3.0),
     (3, 1, 2, 0.0),
     (5, 2, 0, 0.0),
@@ -458,14 +458,8 @@ impl Ac<'_> {
     /// push the same way. Stage 19's are 0.5 round for a fighter crouching (+0x4B 1, 0x2BCDF8).
     fn post_met(&self, p: usize, i: usize, at: [f32; 3]) -> Option<Wall> {
         let (stage, s) = (self.f.e2e0, self.s(p));
-        let post = posts(stage, self.f.e32d).get(i)?;
-        let own = match stage {
-            34 => tree_depth(post, self.torso_high(p, at)),
-            19 if s.b4b == 1 && !matches!(s.state, 4 | 6 | 0xA | 0xB) => post_depth(&(post.0, 0.5, post.2), at),
-            _ => None,
-        };
-        let dist = own.or_else(|| post_depth(post, at))?;
-        Some(Wall { kind: post_kind(stage, i), angle: atan2(post.0[0] - s.pos[0], post.0[2] - s.pos[2]).into(), dist, off: 0 })
+        let crouched = s.b4b == 1 && !matches!(s.state, 4 | 6 | 0xA | 0xB);
+        post_met(stage, self.f.e32d, i, s.pos, [at, self.torso_high(p, at)], crouched)
     }
 
     /// 0x2B5A50 (the fight frame's after the hits): the edges (0x2B5D00) and walls (0x2B5F48); a side they let fall
@@ -1025,7 +1019,7 @@ impl Ac<'_> {
             let danger = matches!(s.fba0, 2 | 4);
             let thirteen = st == 0x13 && self.f.e32d == 0;
             // 0x2B61C4 / 0x2B6220
-            let zone = s.b40 == 4 && danger && !(thirteen && blow) && (matches!(st, 1 | 8 | 0xA..=0xC | 0xF | 0x10 | 0x15 | 0x1A | 0x22 | 0x23 | 0x28) || thirteen || st == 0x29 && s.f0e8 != 0x18);
+            let zone = s.b40 == 4 && danger && !(thirteen && blow) && zone(st, self.f.e32d, s.f0e8);
             let a = if zone {
                 self.zone_hit(p, g, slot)
             } else if danger {
@@ -1217,6 +1211,14 @@ impl Ac<'_> {
     }
 }
 
+/// 0x2B61C4: whether a blow into a wall of `kind` (0xC / 0xD / 0x18) sends its fighter over it.
+fn zone(stage: u8, area: u8, kind: u32) -> bool {
+    matches!(stage, 1 | 8 | 0xA..=0xC | 0xF | 0x10 | 0x15 | 0x1A | 0x22 | 0x23 | 0x28) || stage == 0x13 && area == 0 || stage == 0x29 && kind != 0x18
+}
+pub(super) fn breaks_through(stage: u8, area: u8, kind: u8) -> bool {
+    matches!(kind, 0xC | 0xD | 0x18) && zone(stage, area, kind.into())
+}
+
 /// A stage object (0x30A8F0): its place, its radius, its height over it.
 type Post = ([f32; 3], f32, f32);
 
@@ -1258,7 +1260,7 @@ const POSTS_34: [Post; 4] =
     [([-0.6500019, 1.2997051, -17.5], 0.25, 3.5), ([18.268995, 1.6903584, -14.693001], 0.25, 3.5), ([18.074997, 1.8113842, 3.6089988], 0.25, 3.5), ([17.214998, 1.8759276, 13.208996], 0.25, 3.5)];
 
 /// 0x30A890 / 0x30A8F0: the stage's objects. shortcut: stages 1, 13, 15 and 42 (not in VERSUS); port with their modes
-fn posts(stage: u8, area: u8) -> &'static [Post] {
+pub(super) fn posts(stage: u8, area: u8) -> &'static [Post] {
     match stage {
         19 if area == 0 => &POSTS_19,
         34 => &POSTS_34,
@@ -1341,8 +1343,20 @@ pub(super) fn post_ray(stage: u8, area: u8, x: f32, z: f32, reach: f32, way: u32
     best.map(|(_, i, w)| (i, w))
 }
 
+/// 0x2BCF00: object `i` at a body point (and as high as the torso) of a fighter at `root`.
+pub(super) fn post_met(stage: u8, area: u8, i: usize, root: [f32; 3], [at, torso]: [[f32; 3]; 2], crouched: bool) -> Option<Wall> {
+    let post = posts(stage, area).get(i)?;
+    let own = match stage {
+        34 => tree_depth(post, torso),
+        19 if crouched => post_depth(&(post.0, 0.5, post.2), at),
+        _ => None,
+    };
+    let dist = own.or_else(|| post_depth(post, at))?;
+    Some(Wall { kind: post_kind(stage, i), angle: atan2(post.0[0] - root[0], post.0[2] - root[2]).into(), dist, off: 0 })
+}
+
 /// 0x2BC970: stage 8's ledge over its back wall leans in below (0x5A7E80).
-fn ledge([x, y, z]: [f32; 3]) -> Option<Wall> {
+pub(super) fn ledge([x, y, z]: [f32; 3]) -> Option<Wall> {
     if !(-4.9..=-0.5).contains(&x) {
         return None;
     }
@@ -1358,7 +1372,7 @@ fn ledge([x, y, z]: [f32; 3]) -> Option<Wall> {
 
 // 0x2BC6D8. The four openings have different centres (0x5A7B20)
 // but share a piecewise-linear rim profile (0x5A7B60).
-fn curved_wall([x, y, z]: [f32; 3]) -> Option<Wall> {
+pub(super) fn curved_wall([x, y, z]: [f32; 3]) -> Option<Wall> {
     let (angle, across, height, depth) = if z > 8.0 {
         (0, x, y - 2.89275, 8.3725 - z)
     } else if x > 8.0 {
@@ -1391,7 +1405,7 @@ fn curved_wall([x, y, z]: [f32; 3]) -> Option<Wall> {
 /// 40) only takes the ground of the variant [64E313] (`area`); 0 / 1 bring the fight into the lower floor's system
 /// (out of it), on another stage ([64E34E] the other of the two loaded) when the row says so. Then [64E32D]
 /// (0x2B6B80). shortcut: [64FBBC] and 0x3053B8's [650784] / [650788] are not ported.
-fn fall_off(f: &mut doa2::commands::Fight, p: usize) {
+pub(super) fn fall_off(f: &mut doa2::commands::Fight, p: usize) {
     let at = f.sides[p].pos;
     f.e313 = area(f.e2e0, f.e313, f.fbba, at[0], at[2]);
     f.fbba = 0;

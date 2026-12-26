@@ -343,6 +343,19 @@ impl Ground {
         fences.map(line).collect()
     }
 
+    /// The walls whose kind `holds`: their ends and the way in.
+    pub(super) fn standing(&self, holds: impl Fn(u8, Vec2) -> bool) -> Vec<([Vec2; 2], Vec2)> {
+        let wall = |e: &Edge| {
+            let (a, b) = self.ends(e);
+            let (a, b) = (Vec2::from(a), Vec2::from(b));
+            let way = (b - a).try_normalize()?.perp();
+            // (an edge's angle looks out)
+            let out = Vec2::new(sin16(e.angle.into()), cos16(e.angle.into()));
+            holds(e.kind, (a + b) * 0.5).then_some(([a, b], if way.dot(out) > 0.0 { -way } else { way }))
+        };
+        self.edges.iter().filter(|e| Self::takes(0, e.kind)).filter_map(wall).collect()
+    }
+
     /// A wall edge's two points.
     fn ends(&self, e: &Edge) -> ([f32; 2], [f32; 2]) {
         let p = |i: u16| self.points.get(usize::from(i)).copied().unwrap_or_default();

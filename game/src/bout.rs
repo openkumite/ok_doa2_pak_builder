@@ -6,6 +6,7 @@
 //! The CPU (`doa2::cpu`, the game's own AI) is at the options' NORMAL.
 //! The stages' sounds (their banks: the converter's `stages`) are asked by the rules' stage tasks (`Fight::heard`).
 //! shortcut: no menus of the game's own, the sounds' pans (0x2B0B18) not played; upgrade: the game's menu.json.
+use crate::arena::Arena;
 use crate::gpu::{Camera, Renderer, SkinnedModel};
 use crate::rules as doa2;
 use crate::rules::chooser::{Common, Fighter};
@@ -15,7 +16,7 @@ use anyhow::{Context, Result};
 use glam::{Mat4, Vec3};
 use kumite_sdk::{button, ui::Painter};
 use ok_pak_assets::sound::{Sound, Track};
-use ok_pak_assets::{Character, Stage};
+use ok_pak_assets::Character;
 use serde_json::Value;
 use std::path::Path;
 
@@ -194,7 +195,7 @@ impl Sounds {
 const VOICES: u8 = 8;
 
 #[derive(Clone, Default)]
-struct Voices {
+pub struct Voices {
     next: [u8; 3],
     last: [Vec<u8>; 2],
 }
@@ -209,7 +210,7 @@ pub(crate) fn silence() {
 impl Voices {
     /// What `h` starts (`of`: a sound id's) and stops, into `out`. shortcut: a paused fight's queue (kept by the
     /// original) sounds again each frame; no pause menu yet, upgrade with it.
-    fn play(&mut self, h: Heard, of: impl Fn(u16) -> Vec<Sound>, out: &mut Vec<Sound>) {
+    pub fn play(&mut self, h: Heard, of: impl Fn(u16) -> Vec<Sound>, out: &mut Vec<Sound>) {
         let off = |v: u8| Sound { file: Default::default(), volume: 0.0, speed: 1.0, voice: Some(v), loop_at: None };
         let mut take = |k: usize| {
             let v = k as u8 * VOICES + self.next[k];
@@ -254,8 +255,6 @@ fn announced(e4f1: u8, e4f3: u8, was: (u8, u8)) -> Option<u32> {
 pub struct Bout {
     d: [Fighter; 2],
     c: Common,
-    /// The stage's grounds by [64E313] (its tiers).
-    grounds: Vec<Ground>,
     pub f: Fight,
     before: [u16; 2],
     chars: [Character; 2],
@@ -269,29 +268,8 @@ pub struct Bout {
     /// weights and hands they were last drawn with.
     faces: [(doa2::face::Targets, Vec<usize>); 2],
     faces_shown: [Option<([[f32; 24]; 2], [doa2::face::Hand; 2], f32)>; 2],
-    scenery: crate::front::Scenery,
-    /// The stage below, and whether the fight is there ([64E34E]).
-    lower: Option<crate::front::Scenery>,
-    /// stage 9's clock [6530E8] before the frame (crate::rules::stage::Nine::of)
-    clock: i32,
-    /// stage 9's intro tables (its data file's; None: drawn without the intro)
-    intro: Option<doa2::stage::Intro>,
-    /// Unpaused game ticks for stage 14's flip-books and stage 5's fans.
-    drawn: u32,
-    notice_tick: u32,
-    /// stage 10's curtain lights 0x682FE0 (1 lit; crate::rules::stage::ten_lights)
-    lit: [u8; 9],
-    /// stage 37's gates' height (None: before the stage's load)
-    // shortcut: kept from the match's first round (the game's load sets it each round, 0 once a round is won: it has sunk by then)
-    gate: Option<f32>,
-    /// stage 19's fences' fade [gp+0x8E0] and the round it was loaded in (0x335198: each round)
-    // shortcut: [gp+0x8FB] taken as [64E4DF] 0 (0x339F38's [64E4DA] case not kept)
-    fade19: Option<(u8, u8)>,
-    fences: Vec<(u32, doa2::vmath::Mat, f32)>,
-    /// stage 38's draw tables (the stage's "storm")
-    storm: doa2::stage::StormTables,
-    /// stage 38's bolts before the frame (crate::rules::stage::thirty_eight)
-    bolts: [(u16, i32); 6],
+    /// The stage they are on.
+    arena: Arena,
     /// the fighters' lights' task (crate::rules::light) and the stage's and the fighters' lights after the last frame
     light: doa2::light::Director,
     lights: Option<[doa2::light::Lights; 2]>,
@@ -329,17 +307,12 @@ impl Bout {
         c.mot = mot("common")?;
         c.camera.bytes = kumite_fs::read(&root.join("gameplay/camera.bin"))?;
         let stage = ch.stages.get(pick.stage).context("no such stage")?;
-        let index = json("stage_data/index.json")?;
-        let st = &index[stage.as_str()];
-        let data = kumite_fs::read(&root.join("stage_data").join(st["file"].as_str().with_context(|| format!("stage_data: no {stage}"))?))?;
-        let number: u8 = stage.trim_start_matches("stage").parse().with_context(|| format!("{stage}: not a stage number"))?;
-        let mut grounds: Vec<Ground> = st["ground"].as_array().into_iter().flatten().filter_map(|g| Ground::new(g, &data)).map(|g| g.as_loaded(number)).collect();
-        anyhow::ensure!(!grounds.is_empty(), "stage_data: {stage} has no ground");
+        let mut arena = Arena::load(r, root, stage)?;
         let folder = |k: usize| ch.folders.get(pick.fighter[k]).and_then(|f| f.get(usize::from(pick.costume[k]))).cloned().unwrap_or_default();
         let ids = [folder(0), folder(1)];
         let setup = doa2::setup(root, [&ids[0], &ids[1]], stage)?;
-        let m = doa2::round::Match { chr: who.map(|w| w.2), costume: pick.costume, stage: number, seed, blink: [54, 120], cpu };
-        let f = doa2::round::start(&m, &c, &grounds[0]);
+        let m = doa2::round::Match { chr: who.map(|w| w.2), costume: pick.costume, stage: arena.number, seed, blink: [54, 120], cpu };
+        let f = doa2::round::start(&m, &c, &arena.grounds[0]);
         let chars = [Character::load(&setup.fighters[0])?, Character::load(&setup.fighters[1])?];
         let chains = setup.fighters.each_ref().map(|f| crate::front::chains_of(f));
         let bodies = [crate::front::body(r, &chars[0]), crate::front::body(r, &chars[1])];
@@ -347,31 +320,7 @@ impl Bout {
         let cloths = [0, 1].map(|k| crate::front::cloths_of(&setup.fighters[k], &bodies[k]));
         let shadows = setup.fighters.each_ref().map(|f| crate::front::shadows_of(f));
         (d[0].chest, d[1].chest) = (faces[0].0.chest, faces[1].0.chest);
-        let scenery = crate::front::stage(r, &Stage::load(&setup.stage)?, &doa2::stage::walls(&st["walls"]), number);
-        // The lower arena isn't a separate VERSUS choice. Older packs
-        // without a complete second map still support the upper floor.
-        let under = doa2::other_stage(number);
-        let lower = if under != number && grounds.len() == 4 {
-            let name = format!("stage{under:02}");
-            let lower = &index[&name];
-            let load = || -> Option<_> {
-                let map = kumite_fs::read(&root.join("stage_data").join(lower["file"].as_str()?)).ok()?;
-                let tiers: Vec<_> = lower["ground"].as_array()?.iter().map(|g| Some(Ground::new(g, &map)?.as_loaded(under))).collect::<Option<_>>()?;
-                if tiers.len() != 4 {
-                    return None;
-                }
-                let stage = Stage::load(&root.join(format!("models/stage/{name}.glb"))).ok()?;
-                Some((tiers, crate::front::stage(r, &stage, &doa2::stage::walls(&lower["walls"]), under)))
-            };
-            load().map(|(tiers, stage)| {
-                grounds.extend(tiers);
-                stage
-            })
-        } else {
-            None
-        };
-        let clock = f.x30e8;
-        let storm = doa2::stage::StormTables::from_json(&st["storm"]).unwrap_or_default();
+        arena.begin(&f);
         let art = crate::hud::Hud::load(root, who.map(|w| w.2));
         if art.is_none() {
             kumite_sdk::log("hud/index.json: missing or not the HUD's (convert the game again): no HUD");
@@ -379,7 +328,6 @@ impl Bout {
         Ok(Bout {
             d,
             c,
-            grounds,
             f,
             before: [0; 2],
             chars,
@@ -392,18 +340,7 @@ impl Bout {
             bodies,
             faces,
             faces_shown: [None; 2],
-            scenery,
-            lower,
-            clock,
-            intro: if number == 9 { doa2::stage::Intro::new(&data) } else { None },
-            drawn: 0,
-            notice_tick: 0,
-            lit: [1; 9],
-            gate: None,
-            fade19: None,
-            fences: Vec::new(),
-            storm,
-            bolts: Default::default(),
+            arena,
             light: Default::default(),
             lights: None,
             names: who.map(|w| w.3),
@@ -419,55 +356,13 @@ impl Bout {
     pub fn step(&mut self, held: [u16; 2]) {
         let pads = [0, 1].map(|p| doa2::input::Pad::from_pad(held[p], self.before[p]));
         self.before = held;
-        (self.clock, self.bolts) = (self.f.x30e8, self.f.s38.bolts);
-        doa2::frame(&mut self.f, [&self.d[0], &self.d[1]], &self.c, &self.grounds, pads, Some(&mut self.hud));
-        // A redraw can present the same tick twice or skip one entirely.
-        if self.f.e452 == 0 {
-            self.drawn = self.drawn.wrapping_add(1);
-        }
-        match self.f.e2e0 {
-            10 => doa2::stage::ten_lights(&mut self.lit, &self.f),
-            37 => {
-                let was = self.gate.unwrap_or_else(|| doa2::stage::thirty_seven_gate(None, &self.f));
-                let now = doa2::stage::thirty_seven_gate(self.gate, &self.f);
-                self.f.heard.extend(doa2::stage::thirty_seven_heard(was, now));
-                self.gate = Some(now);
-            }
-            19 => {
-                let (f, s) = (&self.f, &self.f.s19);
-                let zone = |p: [f32; 3]| doa2::camera::zone19(f.e313, p[0], p[2]);
-                let x8e0 = self.fade19.filter(|d| d.0 == f.e4ce).map_or(0, |d| d.1);
-                let t = doa2::stage::Nineteen {
-                    eye: f.cam.e480,
-                    yaw: f.cam.e46c,
-                    zone: s.zone[0],
-                    zones: [zone(f.sides[0].pos), zone(f.sides[1].pos)],
-                    e4e1: f.e4e1,
-                    e32d: f.e32d,
-                    // ([64E337] is not kept: 0 in a fight)
-                    e337: 0,
-                    x8e0,
-                    x8fb: u8::from(f.e4df == 0),
-                    x8fc: s.pieces.x8fc,
-                    x8fd: s.pieces.x8fd,
-                    obj: s.obj,
-                };
-                let (draws, fading) = doa2::stage::nineteen(&t);
-                // 0x338470: the fences' fade counts to 40 while [gp+0x8E1], else back to 0
-                self.fences = draws;
-                if f.e452 == 0 {
-                    self.fade19 = Some((f.e4ce, if fading { (x8e0 + 1).min(40) } else { x8e0.saturating_sub(1) }));
-                }
-            }
-            _ => {}
-        }
-        if self.f.e2e0 == 36 && self.f.e452 == 0 {
-            self.notice_tick = self.notice_tick.wrapping_add(1);
-        }
+        self.arena.begin(&self.f);
+        doa2::frame(&mut self.f, [&self.d[0], &self.d[1]], &self.c, &self.arena.grounds, pads, Some(&mut self.hud));
+        self.arena.step(&mut self.f);
         self.lights = self.c.light.as_ref().map(|t| [doa2::light::stage(t, &self.f), self.light.frame(t, &self.f)]);
         self.shade = self.c.light.as_ref().and_then(|t| doa2::shadow::light(&self.f, &doa2::light::records(t, &self.f)[1], &mut self.shadow_level));
         // (the ground the fight is on after the frame, as crate::rules::frame takes it)
-        let g = &self.grounds[doa2::ground_index(&self.f, &self.grounds)];
+        let g = self.arena.ground(&self.f);
         // shortcut: the chains reset once, at the match's first frame; upgrade: where the game resets them (rounds?)
         // (0x234EE0: a side off the stage, +0x53 0 (the other's intro turn, the loser in the win pose), is neither
         // drawn nor its chains stepped)
@@ -561,98 +456,8 @@ impl Bout {
         if let Some(t) = &self.c.light {
             crate::front::set_fog(&mut camera, t, &self.f);
         }
-        match self.f.e2e0 {
-            9 => {
-                let mut draws = doa2::stage::nine(&doa2::stage::Nine::of(&self.f, self.clock), self.intro.as_ref());
-                let mut tints = vec![[1.0; 4]; draws.len()];
-                if let Some((c, m, t)) = doa2::stage::flare(self.f.x30e8, &self.f.cam) {
-                    draws.push((c, m));
-                    tints.push(t);
-                }
-                self.scenery.place_faded(r, &draws, &tints);
-            }
-            2 => {
-                // shortcut: the flares' random numbers from the frame's last state, not those 0x317758 took mid-frame (the
-                // fight keeps no copy: camera::stage_task only takes them); upgrade if their flicker must match
-                let mut g = doa2::commands::Fight { rng: self.f.rng, ..Default::default() };
-                let rand: [f32; 24] = std::array::from_fn(|_| g.rng_f());
-                let draws = doa2::stage::two(&self.f.cam, (self.f.e4df != 0).then_some(&rand));
-                let tints: Vec<[f32; 4]> = draws.iter().map(|d| [1.0, 1.0, 1.0, d.2]).collect();
-                let draws: Vec<_> = draws.into_iter().map(|(c, m, _)| (c, m)).collect();
-                self.scenery.place_faded(r, &draws, &tints);
-            }
-            14 => self.scenery.place(r, &doa2::stage::fourteen(self.drawn)),
-            20 => self.scenery.place(r, &doa2::stage::twenty(&self.f.cam)),
-            21 | 41 => {
-                let sides = [0, 1].map(|p| {
-                    Some(&self.f.sides[p]).filter(|s| s.b53 != 0).map(|s| {
-                        let [x, y, z, _] = s.sk.joints[0];
-                        [s.pos, [x, y, z]]
-                    })
-                });
-                let draws = if self.f.e2e0 == 21 {
-                    doa2::stage::twenty_one(cam.e480)
-                } else {
-                    doa2::stage::forty_one(&doa2::stage::FortyOne { eye: cam.e480, to: cam.e490, yaw: cam.e46c, pitch: cam.e468, sides })
-                };
-                let tints: Vec<[f32; 4]> = draws.iter().map(|d| [1.0, 1.0, 1.0, d.2]).collect();
-                let draws: Vec<_> = draws.into_iter().map(|(c, m, _)| (c, m)).collect();
-                self.scenery.place_faded(r, &draws, &tints);
-            }
-            40 => self.scenery.place(r, &doa2::stage::forty(self.drawn.wrapping_sub(1))),
-            24 => {
-                let draws = doa2::stage::twenty_four(&self.f.cam);
-                let tints: Vec<[f32; 4]> = draws.iter().map(|d| [1.0, 1.0, 1.0, d.2]).collect();
-                let draws: Vec<_> = draws.into_iter().map(|(c, m, _)| (c, m)).collect();
-                self.scenery.place_faded(r, &draws, &tints);
-            }
-            // shortcut: the flip-book's counter and the blades' turns start at 0 (the stage's load sets them by rand)
-            5 => {
-                let spin = [(self.drawn << 9) as i32; 5];
-                let five = doa2::stage::Five { flip: self.drawn, s5: self.f.s5, spin, yaw: self.f.cam.e46c, eye: cam.e480 };
-                self.scenery.place(r, &doa2::stage::five(&five));
-            }
-            10 => {
-                let t = doa2::stage::Ten { eye: cam.e480, yaw: cam.e46c as u16, fighters: [self.f.sides[0].pos, self.f.sides[1].pos], lit: self.lit };
-                let (draws, fades) = (doa2::stage::ten(&t), doa2::stage::ten_fades(&t));
-                let tints: Vec<[f32; 4]> = draws.iter().map(|d| [1.0, 1.0, 1.0, fades.iter().find(|f| f.0 == d.0).map_or(1.0, |f| f.1)]).collect();
-                self.scenery.place_faded(r, &draws, &tints);
-            }
-            18 => self.scenery.place(r, &doa2::stage::eighteen(self.drawn, self.f.cam.e46c)),
-            37 => {
-                let gate = self.gate.unwrap_or_else(|| doa2::stage::thirty_seven_gate(None, &self.f));
-                let s = &self.f.s37;
-                let draws = doa2::stage::thirty_seven(&doa2::stage::ThirtySeven { eye: cam.e480, to: cam.e490, gate, glow: s.glow, flicker: s.flicker });
-                // (0x35D908: chunk 51 by 0x2A9BC8 at the flicker's alpha)
-                let tints: Vec<[f32; 4]> = draws.iter().map(|d| [1.0, 1.0, 1.0, if d.0 == 51 { s.flicker } else { 1.0 }]).collect();
-                self.scenery.place_faded(r, &draws, &tints);
-            }
-            19 => {
-                let draws = &self.fences;
-                let tints: Vec<[f32; 4]> = draws.iter().map(|d| [1.0, 1.0, 1.0, d.2]).collect();
-                let draws: Vec<_> = draws.iter().map(|&(c, m, _)| (c, m)).collect();
-                self.scenery.place_faded(r, &draws, &tints);
-            }
-            36 => {
-                let door = self.f.cage.map_or(0.0, doa2::stage::Cage::pose);
-                self.scenery.notice(r, self.names, self.notice_tick, None);
-                self.scenery.place_cage(r, &doa2::stage::ThirtySix { eye: cam.e480, to: cam.e490, yaw: cam.e46c, door });
-            }
-            38 | 44 => {
-                let g = &self.grounds[doa2::ground_index(&self.f, &self.grounds)];
-                self.scenery.place_rig(r, &self.storm, &self.f, &self.bolts, g);
-            }
-            _ => {}
-        }
-        let (stage, n) = (self.f.e2e0, self.drawn.wrapping_sub(1));
-        let scenery = if self.f.e34e == 1 { self.lower.as_mut().unwrap_or(&mut self.scenery) } else { &mut self.scenery };
-        if stage == 13 {
-            scenery.place(r, &doa2::stage::thirteen(cam.e480));
-        }
-        scenery.flip(|c| doa2::stage::flips(stage, n, c));
-        let statics = scenery.shown(r, cam.e480, doa2::light::dusk(&self.f));
         // 0x23ECB0: the drawn sides' shadows (shortcut: [64F2C0 + p] / [64F2C8 + 4p], a side faded under 0.1, not ported)
-        let g = &self.grounds[doa2::ground_index(&self.f, &self.grounds)];
+        let g = self.arena.ground(&self.f);
         let chunks = self.shade.map_or_else(Vec::new, |(way, d)| {
             (0..2)
                 .filter(|&p| self.f.sides[p].b53 != 0)
@@ -660,6 +465,7 @@ impl Bout {
                 .collect()
         });
         r.set_shadow_volumes(chunks);
+        let statics = self.arena.draw(r, &self.f, self.names);
         // both fighters' opaque parts before any blended one
         let on = |p: &usize| self.f.sides[*p].b53 != 0;
         let mut models: Vec<&(bool, SkinnedModel, Vec<u32>)> = self.bodies.iter().enumerate().filter(|(p, _)| on(p)).flat_map(|(_, b)| b).collect();

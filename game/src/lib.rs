@@ -1,5 +1,6 @@
 //! Dead or Alive 2 Hardcore (alpha) as a game pak: the fighter and stage select, the matches and their picture. The
 //! match's rules are `crate::rules`; the disc's data is the pak's `assets`.
+pub mod arena;
 pub mod bout;
 pub mod front;
 mod hud;
