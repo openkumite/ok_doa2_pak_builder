@@ -291,6 +291,10 @@ impl Cross {
             Level::Mid | Level::Ground => 2,
             Level::Low | Level::SpecialLow => 3,
         };
+        // (another of this fighter gave it: the very blow)
+        if let Some(x) = self.proxies.iter().find(|x| format!("doa2_{:03x}", x.2) == attack.name) {
+            return Some((x.2, x.4));
+        }
         let kick = attack.kick;
         let best = |knock: Option<bool>| {
             self.proxies
